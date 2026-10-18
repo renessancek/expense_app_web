@@ -19,6 +19,7 @@ from receipt_extractor import (
 )
 from web import receipts_db
 from web.deps import AuthDep, StoreDep
+from web.manual_expenses import parse_amount_input
 from web.receipts_state import (
     aggregate_receipt_items,
     delete_receipt_from_cache,
@@ -104,6 +105,28 @@ def _scan_receipts_folders(categorizer=None) -> tuple[list[dict], int, int]:
     prune_missing_receipt_rows()
     return rows, ok, failed
 
+
+
+def _parse_line_amount(raw: str) -> float | None:
+    """Parse a Beleg line price, keeping a leading minus (discounts)."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    negative = text.startswith("-")
+    value = parse_amount_input(text)
+    if value is None:
+        return None
+    return -value if negative else value
+
+
+def _parse_line_quantity(raw: str) -> float | None:
+    """Parse a quantity. Blank means 1. Rejects negatives and non-numbers."""
+    text = (raw or "").strip()
+    if not text:
+        return 1.0
+    if text.startswith("-"):
+        return None
+    return parse_amount_input(text)
 
 
 def _detail_items_with_mapping(raw_items: list | None) -> list[dict]:
@@ -407,6 +430,25 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
         category = form.getlist("category")
         if len(category) < len(description):
             category = list(category) + [""] * (len(description) - len(category))
+        amount_updates: list[tuple[int, float]] = []
+        for raw_id, raw_amount in zip(form.getlist("item_id"), form.getlist("amount")):
+            raw_id = (raw_id or "").strip()
+            if not raw_id:
+                continue
+            try:
+                item_id = int(raw_id)
+            except ValueError:
+                return RedirectResponse(
+                    f"{detail_url}&error={quote('Ungültige Position.')}",
+                    status_code=303,
+                )
+            amount = _parse_line_amount(raw_amount or "")
+            if amount is None:
+                return RedirectResponse(
+                    f"{detail_url}&error={quote('Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben.')}",
+                    status_code=303,
+                )
+            amount_updates.append((item_id, amount))
         updated = 0
         for desc, cat in zip(description, category):
             desc = (desc or "").strip()
@@ -414,10 +456,103 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 continue
             set_receipt_item_category(desc, (cat or "").strip())
             updated += 1
-        if updated == 0:
+        amounts_changed = receipts_db.update_item_amounts(resolved, amount_updates)
+        if updated == 0 and amounts_changed == 0:
             return RedirectResponse(
                 f"{detail_url}&error={quote('Keine Änderungen zum Speichern.')}",
                 status_code=303,
             )
-        msg = quote(f"{updated} Zuordnung(en) gespeichert.")
+        parts: list[str] = []
+        if updated:
+            parts.append(f"{updated} Zuordnung(en)")
+        if amounts_changed:
+            parts.append(
+                f"{amounts_changed} Betrag" if amounts_changed == 1 else f"{amounts_changed} Beträge"
+            )
+        msg = quote(f"{' und '.join(parts)} gespeichert.")
         return RedirectResponse(f"{detail_url}&message={msg}", status_code=303)
+
+    @app.post("/receipts/detail/items/add")
+    async def receipts_detail_item_add(
+        _: AuthDep,
+        path: str = Form(""),
+        description: str = Form(""),
+        quantity: str = Form(""),
+        amount: str = Form(""),
+        category: str = Form(""),
+    ):
+        """Append one manual line item to this receipt."""
+        resolved = resolve_under_receipts(path)
+        if resolved is None:
+            return RedirectResponse(
+                f"/receipts?error={quote('Ungültiger Dateipfad.')}",
+                status_code=303,
+            )
+        detail_url = f"/receipts/detail?path={quote(str(resolved))}"
+        desc = (description or "").strip()
+        if not desc:
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Beschreibung fehlt.')}",
+                status_code=303,
+            )
+        parsed_amount = _parse_line_amount(amount)
+        if parsed_amount is None:
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben.')}",
+                status_code=303,
+            )
+        parsed_qty = _parse_line_quantity(quantity)
+        if parsed_qty is None:
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Menge konnte nicht gelesen werden.')}",
+                status_code=303,
+            )
+        cat = (category or "").strip()
+        new_id = receipts_db.add_receipt_item(
+            resolved,
+            description=desc,
+            quantity=parsed_qty,
+            amount=parsed_amount,
+            category=cat,
+        )
+        if new_id is None:
+            return RedirectResponse(
+                f"/receipts?error={quote('Beleg nicht in der Datenbank gefunden.')}",
+                status_code=303,
+            )
+        if cat:
+            set_receipt_item_category(desc, cat)
+        return RedirectResponse(
+            f"{detail_url}&message={quote('Position hinzugefügt.')}",
+            status_code=303,
+        )
+
+    @app.post("/receipts/detail/items/delete")
+    async def receipts_detail_item_delete(request: Request, _: AuthDep):
+        """Remove one line item from this receipt."""
+        form = await request.form(max_fields=50_000)
+        path = (form.get("path") or "").strip()
+        resolved = resolve_under_receipts(path)
+        if resolved is None:
+            return RedirectResponse(
+                f"/receipts?error={quote('Ungültiger Dateipfad.')}",
+                status_code=303,
+            )
+        detail_url = f"/receipts/detail?path={quote(str(resolved))}"
+        raw_id = (form.get("delete_id") or "").strip()
+        try:
+            item_id = int(raw_id)
+        except ValueError:
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Ungültige Position.')}",
+                status_code=303,
+            )
+        if not receipts_db.delete_receipt_item(resolved, item_id):
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Position nicht gefunden.')}",
+                status_code=303,
+            )
+        return RedirectResponse(
+            f"{detail_url}&message={quote('Position gelöscht.')}",
+            status_code=303,
+        )

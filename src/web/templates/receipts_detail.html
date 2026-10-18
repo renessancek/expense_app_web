@@ -65,7 +65,7 @@
 
   <div class="card">
     <h2>Positionen ({{ items|length }})</h2>
-    <p class="muted">Kategorien gelten global für gleich lautende Belegzeilen. Beim Speichern werden nur geänderte Zuordnungen gesendet.</p>
+    <p class="muted">Kategorien gelten global für gleich lautende Belegzeilen. Beträge gelten nur für diesen Beleg. Beim Speichern werden nur geänderte Zuordnungen und Beträge gesendet. Punkt oder Komma sind erlaubt (z. B. 7.92 oder 7,92).</p>
     {% if items %}
     <form id="receipt-detail-categories-form" action="/receipts/detail/categories" method="post">
       <input type="hidden" name="path" value="{{ path }}">
@@ -82,6 +82,7 @@
               <th class="num">Menge</th>
               <th class="num">Betrag</th>
               <th>Kategorie</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
@@ -89,23 +90,30 @@
             <tr class="receipt-cat-row">
               <td>{{ item.description }}</td>
               <td class="num">{{ item.quantity }}</td>
-              <td class="num">{% if item.amount is not none %}{{ "%.2f"|format(item.amount) }} €{% else %}—{% endif %}</td>
+              <td class="num">
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <input id="detail-amount-{{ loop.index }}" type="text" name="amount" inputmode="decimal"
+                       class="amount-input" autocomplete="off"
+                       value="{% if item.amount is not none %}{{ "%.2f"|format(item.amount) }}{% endif %}"
+                       data-original="{% if item.amount is not none %}{{ "%.2f"|format(item.amount) }}{% endif %}"
+                       placeholder="0,00">
+              </td>
               <td>
                 <input type="hidden" name="description" value="{{ item.description }}">
                 <input id="detail-cat-{{ loop.index }}" type="text" name="category" list="receipt-detail-category-suggestions"
                        value="{{ item.category }}" data-original="{{ item.category }}"
                        placeholder="Kategorie (leer = Zuordnung löschen)" style="width:100%; min-width:10rem;">
               </td>
+              <td>
+                <button type="submit" class="danger" formaction="/receipts/detail/items/delete"
+                        name="delete_id" value="{{ item.id }}"
+                        onclick="return confirm('Position löschen?');">Löschen</button>
+              </td>
             </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
-      <datalist id="receipt-detail-category-suggestions">
-        {% for cat in category_suggestions %}
-        <option value="{{ cat }}"></option>
-        {% endfor %}
-      </datalist>
       <div class="row" style="margin-top:0.75rem;">
         <div class="field">
           <button type="submit">Speichern</button>
@@ -116,18 +124,30 @@
       (function () {
         var form = document.getElementById("receipt-detail-categories-form");
         if (!form) return;
-        form.addEventListener("submit", function () {
+        form.addEventListener("submit", function (ev) {
+          var submitter = ev.submitter;
+          if (submitter && submitter.getAttribute("formaction")) return;
           var rows = form.querySelectorAll("tr.receipt-cat-row");
           for (var i = 0; i < rows.length; i++) {
             var row = rows[i];
             var desc = row.querySelector('input[name="description"]');
             var cat = row.querySelector('input[name="category"]');
-            if (!desc || !cat) continue;
-            var original = cat.getAttribute("data-original") || "";
-            var current = cat.value || "";
-            var unchanged = current === original;
-            desc.disabled = unchanged;
-            cat.disabled = unchanged;
+            var amount = row.querySelector('input[name="amount"]');
+            var itemId = row.querySelector('input[name="item_id"]');
+            if (desc && cat) {
+              var original = cat.getAttribute("data-original") || "";
+              var current = cat.value || "";
+              var catUnchanged = current === original;
+              desc.disabled = catUnchanged;
+              cat.disabled = catUnchanged;
+            }
+            if (amount && itemId) {
+              var amountOriginal = amount.getAttribute("data-original") || "";
+              var amountCurrent = amount.value || "";
+              var amountUnchanged = amountCurrent === amountOriginal;
+              amount.disabled = amountUnchanged;
+              itemId.disabled = amountUnchanged;
+            }
           }
         });
       })();
@@ -135,6 +155,41 @@
     {% else %}
     <p class="muted">Keine Positionen erkannt.</p>
     {% endif %}
+
+    <h3 class="section-sub">Position hinzufügen</h3>
+    <form action="/receipts/detail/items/add" method="post">
+      <input type="hidden" name="path" value="{{ path }}">
+      <div class="row manual-row">
+        <div class="field grow">
+          <label for="new-item-description">Beschreibung</label>
+          <input id="new-item-description" type="text" name="description" autocomplete="off" required>
+        </div>
+        <div class="field">
+          <label for="new-item-quantity">Menge</label>
+          <input id="new-item-quantity" type="text" name="quantity" inputmode="decimal"
+                 class="amount-input" autocomplete="off" placeholder="1">
+        </div>
+        <div class="field">
+          <label for="new-item-amount">Betrag (€)</label>
+          <input id="new-item-amount" type="text" name="amount" inputmode="decimal"
+                 class="amount-input" autocomplete="off" placeholder="7,92" required>
+        </div>
+        <div class="field">
+          <label for="new-item-category">Kategorie</label>
+          <input id="new-item-category" type="text" name="category" list="receipt-detail-category-suggestions"
+                 autocomplete="off" placeholder="optional">
+        </div>
+        <div class="field">
+          <label class="label-spacer" for="new-item-submit">&nbsp;</label>
+          <button id="new-item-submit" type="submit">Hinzufügen</button>
+        </div>
+      </div>
+    </form>
+    <datalist id="receipt-detail-category-suggestions">
+      {% for cat in category_suggestions %}
+      <option value="{{ cat }}"></option>
+      {% endfor %}
+    </datalist>
   </div>
 
   {% if result.raw_text %}

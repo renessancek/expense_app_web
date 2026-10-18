@@ -200,6 +200,7 @@ def _row_from_db(
         for item in items:
             item_dicts.append(
                 {
+                    "id": item["id"],
                     "description": item["description"],
                     "quantity": item["quantity"],
                     "amount": item["amount"],
@@ -359,6 +360,133 @@ def clear_all_receipts() -> None:
         conn.execute("DELETE FROM receipt_items")
         conn.execute("DELETE FROM receipts")
         conn.commit()
+    finally:
+        conn.close()
+
+
+def _receipt_id_for_path(conn: sqlite3.Connection, path: str | Path) -> int | None:
+    """Return the receipts.id whose stored path matches ``path``."""
+    try:
+        target = str(Path(path).resolve())
+    except (OSError, RuntimeError, ValueError):
+        target = str(path)
+    for row in conn.execute("SELECT id, path FROM receipts").fetchall():
+        raw = row["path"]
+        if raw == target or str(raw) == str(path):
+            return int(row["id"])
+        try:
+            if str(Path(raw).resolve()) == target:
+                return int(row["id"])
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return None
+
+
+def update_item_amounts(path: str | Path, updates: list[tuple[int, float]]) -> int:
+    """Set line amounts for item ids that belong to this receipt.
+
+    Returns how many amounts actually changed. Ids from other receipts are ignored.
+    """
+    if not updates:
+        return 0
+    conn = ensure_db()
+    try:
+        receipt_id = _receipt_id_for_path(conn, path)
+        if receipt_id is None:
+            return 0
+        changed = 0
+        for item_id, amount in updates:
+            current = conn.execute(
+                "SELECT amount FROM receipt_items WHERE id = ? AND receipt_id = ?",
+                (int(item_id), receipt_id),
+            ).fetchone()
+            if current is None:
+                continue
+            old = current["amount"]
+            if old is not None and abs(float(old) - float(amount)) < 0.001:
+                continue
+            conn.execute(
+                "UPDATE receipt_items SET amount = ? WHERE id = ? AND receipt_id = ?",
+                (float(amount), int(item_id), receipt_id),
+            )
+            changed += 1
+        if changed:
+            conn.execute(
+                "UPDATE receipts SET updated_at = ? WHERE id = ?",
+                (_utc_now_iso(), receipt_id),
+            )
+            conn.commit()
+        return changed
+    finally:
+        conn.close()
+
+
+def add_receipt_item(
+    path: str | Path,
+    *,
+    description: str,
+    quantity: float | None,
+    amount: float,
+    category: str = "",
+) -> int | None:
+    """Append one line item. Returns the new id, or None if the receipt is missing."""
+    description = (description or "").strip()
+    if not description:
+        return None
+    conn = ensure_db()
+    try:
+        receipt_id = _receipt_id_for_path(conn, path)
+        if receipt_id is None:
+            return None
+        row = conn.execute(
+            "SELECT COALESCE(MAX(sort_index), -1) AS m FROM receipt_items WHERE receipt_id = ?",
+            (receipt_id,),
+        ).fetchone()
+        sort_index = int(row["m"]) + 1
+        cur = conn.execute(
+            """
+            INSERT INTO receipt_items (
+                receipt_id, sort_index, description, quantity, amount, category
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                receipt_id,
+                sort_index,
+                description,
+                quantity,
+                float(amount),
+                (category or "").strip(),
+            ),
+        )
+        conn.execute(
+            "UPDATE receipts SET updated_at = ? WHERE id = ?",
+            (_utc_now_iso(), receipt_id),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def delete_receipt_item(path: str | Path, item_id: int) -> bool:
+    """Delete one line that belongs to this receipt. Returns True if a row was removed."""
+    conn = ensure_db()
+    try:
+        receipt_id = _receipt_id_for_path(conn, path)
+        if receipt_id is None:
+            return False
+        cur = conn.execute(
+            "DELETE FROM receipt_items WHERE id = ? AND receipt_id = ?",
+            (int(item_id), receipt_id),
+        )
+        if not cur.rowcount:
+            return False
+        conn.execute(
+            "UPDATE receipts SET updated_at = ? WHERE id = ?",
+            (_utc_now_iso(), receipt_id),
+        )
+        conn.commit()
+        return True
     finally:
         conn.close()
 

@@ -854,11 +854,13 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertIn('data-original="Obst"', body)
             self.assertIn("item-alpha", body)
             self.assertIn("item-beta", body)
-            # Menge/Betrag remain plain text, not inputs
             self.assertIn('class="num">1.0</td>', body)
             self.assertIn("1.50", body)
-            self.assertNotIn('name="quantity"', body)
-            self.assertNotIn('name="amount"', body)
+            self.assertIn('name="amount"', body)
+            self.assertIn('name="item_id"', body)
+            self.assertIn('action="/receipts/detail/items/add"', body)
+            self.assertIn('name="quantity"', body)
+            self.assertIn("Position hinzufügen", body)
 
     def test_detail_categories_post_updates_and_reflects(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -930,7 +932,95 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             loc = response.headers.get("location", "")
             self.assertIn("/receipts?error=", loc)
 
+    def test_detail_amount_post_updates_one_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp)
+            path = self._seed_receipt(tmp)
+            loaded = receipts_db.get_row_by_path(path)
+            items = loaded["result"]["items"]
+            gurken = next(i for i in items if i["description"] == "item-alpha")
+            response = client.post(
+                "/receipts/detail/categories",
+                data={
+                    "path": str(path),
+                    "item_id": [str(gurken["id"])],
+                    "amount": ["7,92"],
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 303)
+            loc = response.headers.get("location", "")
+            self.assertIn("message=", loc)
+            self.assertIn("Betrag", loc)
+            again = receipts_db.get_row_by_path(path)
+            by_desc = {
+                i["description"]: i["amount"] for i in again["result"]["items"]
+            }
+            self.assertAlmostEqual(by_desc["item-alpha"], 7.92)
+            self.assertAlmostEqual(by_desc["item-beta"], 3.5)
 
+    def test_detail_amount_post_rejects_garbage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp)
+            path = self._seed_receipt(tmp)
+            loaded = receipts_db.get_row_by_path(path)
+            item_id = loaded["result"]["items"][0]["id"]
+            response = client.post(
+                "/receipts/detail/categories",
+                data={
+                    "path": str(path),
+                    "item_id": [str(item_id)],
+                    "amount": ["abc"],
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 303)
+            self.assertIn("error=", response.headers.get("location", ""))
+            again = receipts_db.get_row_by_path(path)
+            self.assertAlmostEqual(again["result"]["items"][0]["amount"], 1.5)
+
+    def test_detail_add_and_delete_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp)
+            path = self._seed_receipt(tmp)
+            response = client.post(
+                "/receipts/detail/items/add",
+                data={
+                    "path": str(path),
+                    "description": "Avocado",
+                    "quantity": "2",
+                    "amount": "3,49",
+                    "category": "Obst",
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 303)
+            self.assertIn("hinzugef", response.headers.get("location", "").lower())
+            loaded = receipts_db.get_row_by_path(path)
+            items = loaded["result"]["items"]
+            self.assertEqual(len(items), 3)
+            added = items[-1]
+            self.assertEqual(added["description"], "Avocado")
+            self.assertAlmostEqual(added["quantity"], 2.0)
+            self.assertAlmostEqual(added["amount"], 3.49)
+            self.assertEqual(load_receipt_item_categories().get("Avocado"), "Obst")
+
+            page = client.get(f"/receipts/detail?path={path}")
+            self.assertIn("Avocado", page.text)
+            self.assertIn("3.49", page.text)
+
+            deleted = client.post(
+                "/receipts/detail/items/delete",
+                data={"path": str(path), "delete_id": str(added["id"])},
+                follow_redirects=False,
+            )
+            self.assertEqual(deleted.status_code, 303)
+            self.assertIn("gel", deleted.headers.get("location", "").lower())
+            remaining = receipts_db.get_row_by_path(path)["result"]["items"]
+            self.assertEqual(
+                [i["description"] for i in remaining],
+                ["item-alpha", "item-beta"],
+            )
 
 
 class RulesRenameWebTests(unittest.TestCase):

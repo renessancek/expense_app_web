@@ -331,6 +331,72 @@ class ReceiptsDbTests(unittest.TestCase):
         self.assertEqual(find_row_by_path(a)["date"], "2024-01-15")
         self.assertEqual(find_row_by_path(b)["date"], "2024-02-01")
 
+    def test_update_add_and_delete_line_items(self):
+        path = Path(self.tmp) / "receipts" / "bon.pdf"
+        other = Path(self.tmp) / "receipts" / "other.pdf"
+        path.write_bytes(b"1")
+        other.write_bytes(b"2")
+        receipts_db.upsert_row_from_import_dict(
+            {
+                "path": str(path),
+                "file": "bon.pdf",
+                "status": "Extracted",
+                "date": "2024-06-01",
+                "result": {
+                    "date": "2024-06-01",
+                    "items": [
+                        {"description": "Gurken", "quantity": 1, "amount": 1.92},
+                    ],
+                },
+            },
+            file_hash="h1",
+        )
+        receipts_db.upsert_row_from_import_dict(
+            {
+                "path": str(other),
+                "file": "other.pdf",
+                "status": "Extracted",
+                "date": "2024-06-02",
+                "result": {
+                    "date": "2024-06-02",
+                    "items": [{"description": "Gurken", "quantity": 1, "amount": 1.92}],
+                },
+            },
+            file_hash="h2",
+        )
+        item_id = receipts_db.get_row_by_path(path)["result"]["items"][0]["id"]
+        other_id = receipts_db.get_row_by_path(other)["result"]["items"][0]["id"]
+        self.assertEqual(receipts_db.update_item_amounts(path, [(item_id, 7.92)]), 1)
+        self.assertEqual(receipts_db.update_item_amounts(path, [(item_id, 7.92)]), 0)
+        self.assertEqual(receipts_db.update_item_amounts(path, [(other_id, 9.0)]), 0)
+        self.assertAlmostEqual(
+            receipts_db.get_row_by_path(path)["result"]["items"][0]["amount"], 7.92
+        )
+        self.assertAlmostEqual(
+            receipts_db.get_row_by_path(other)["result"]["items"][0]["amount"], 1.92
+        )
+
+        new_id = receipts_db.add_receipt_item(
+            path,
+            description="Avocado",
+            quantity=1,
+            amount=2.5,
+            category="",
+        )
+        self.assertIsNotNone(new_id)
+        descs = [
+            i["description"]
+            for i in receipts_db.get_row_by_path(path)["result"]["items"]
+        ]
+        self.assertEqual(descs, ["Gurken", "Avocado"])
+        self.assertFalse(receipts_db.delete_receipt_item(other, new_id))
+        self.assertTrue(receipts_db.delete_receipt_item(path, new_id))
+        descs = [
+            i["description"]
+            for i in receipts_db.get_row_by_path(path)["result"]["items"]
+        ]
+        self.assertEqual(descs, ["Gurken"])
+
 
 if __name__ == "__main__":
     unittest.main()
