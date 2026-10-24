@@ -250,7 +250,7 @@ def _load_items(conn: sqlite3.Connection, receipt_id: int) -> list[sqlite3.Row]:
 
 
 def list_rows() -> list[dict]:
-    """Return all receipt rows (with items), newest effective date first."""
+    """Return all receipt rows (with items), undated first then newest effective date first."""
     conn = ensure_db()
     try:
         receipts = conn.execute("SELECT * FROM receipts").fetchall()
@@ -258,9 +258,10 @@ def list_rows() -> list[dict]:
         for receipt in receipts:
             items = _load_items(conn, int(receipt["id"]))
             out.append(_row_from_db(receipt, items))
-        # Sort by effective date descending; undated last ("" sorts last under reverse).
-        out.sort(key=lambda r: (r.get("date") or ""), reverse=True)
-        return out
+        undated = [r for r in out if not (r.get("date") or "").strip()]
+        dated = [r for r in out if (r.get("date") or "").strip()]
+        dated.sort(key=lambda r: r.get("date") or "", reverse=True)
+        return undated + dated
     finally:
         conn.close()
 
