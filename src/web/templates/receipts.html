@@ -10,7 +10,10 @@
     <p class="muted">Extraktion zeigt Händler, Datum, Summe und Positionen — es wird nichts in die Transaktionen geschrieben.
       Digitale PDFs brauchen kein Tesseract; gescannte PDFs und Fotos schon (im Docker-Image enthalten).</p>
     <div class="row">
-      <a class="btn secondary" href="/receipts/manual/new">Manuellen Beleg erfassen</a>
+      <div class="field">
+        <label class="label-spacer" for="manual-receipt-link">&nbsp;</label>
+        <a id="manual-receipt-link" class="btn secondary" href="/receipts/manual/new">Manuellen Beleg erfassen</a>
+      </div>
       <form action="/receipts/upload" method="post" enctype="multipart/form-data">
         <div class="field">
           <label for="files">Bilder / PDFs</label>
