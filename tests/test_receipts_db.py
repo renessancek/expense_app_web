@@ -397,6 +397,46 @@ class ReceiptsDbTests(unittest.TestCase):
         ]
         self.assertEqual(descs, ["Gurken"])
 
+    def test_manual_receipt_persists_without_file_and_tracks_line_total(self):
+        path = Path(self.tmp) / "receipts" / "manual" / "manual-1.manual"
+        receipts_db.create_manual_receipt(
+            path,
+            merchant="Wochenmarkt",
+            date="2026-11-14",
+            description="Äpfel",
+            quantity=2,
+            amount=3.5,
+            category="Obst",
+        )
+        self.assertFalse(path.exists())
+        self.assertEqual(receipts_db.prune_missing(), 0)
+        row = receipts_db.get_row_by_path(path)
+        self.assertEqual(row["status"], "Manual")
+        self.assertEqual(row["merchant"], "Wochenmarkt")
+        self.assertEqual(row["date"], "2026-11-14")
+        self.assertAlmostEqual(row["total"], 3.5)
+
+        item = row["result"]["items"][0]
+        self.assertTrue(
+            receipts_db.update_manual_receipt_item(
+                path,
+                item_id=item["id"],
+                description="Birnen",
+                quantity=3,
+                amount=4.25,
+                category="Obst",
+            )
+        )
+        self.assertTrue(
+            receipts_db.update_manual_receipt(
+                path, merchant="Neuer Markt", date="2026-11-13"
+            )
+        )
+        updated = receipts_db.get_row_by_path(path)
+        self.assertEqual(updated["merchant"], "Neuer Markt")
+        self.assertEqual(updated["date"], "2026-11-13")
+        self.assertAlmostEqual(updated["total"], 4.25)
+
 
 if __name__ == "__main__":
     unittest.main()

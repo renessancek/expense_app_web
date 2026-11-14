@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Manuellen Beleg erfassen</h1>
+  <p><a href="/receipts">&larr; Zurück zu Belege</a></p>
+  {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+  <div class="card">
+    <p class="muted">Erstelle einen Beleg ohne Bild oder PDF. Weitere Ausgaben kannst du anschließend auf der Detailseite ergänzen.</p>
+    <form action="/receipts/manual/new" method="post">
+      <div class="row manual-row">
+        <div class="field grow">
+          <label for="merchant">Händler</label>
+          <input id="merchant" type="text" name="merchant" required>
+        </div>
+        <div class="field">
+          <label for="receipt-date">Datum</label>
+          <input id="receipt-date" type="date" name="receipt_date" value="{{ today }}" required>
+        </div>
+      </div>
+      <h2>Erste Ausgabe</h2>
+      <div class="row manual-row">
+        <div class="field grow">
+          <label for="description">Beschreibung</label>
+          <input id="description" type="text" name="description" required>
+        </div>
+        <div class="field">
+          <label for="quantity">Menge</label>
+          <input id="quantity" type="text" name="quantity" inputmode="decimal" value="1" required>
+        </div>
+        <div class="field">
+          <label for="amount">Betrag (€)</label>
+          <input id="amount" type="text" name="amount" inputmode="decimal" placeholder="7,92" required>
+        </div>
+        <div class="field">
+          <label for="category">Kategorie</label>
+          <input id="category" type="text" name="category" placeholder="optional">
+        </div>
+        <div class="field">
+          <label class="label-spacer" for="create-manual-receipt">&nbsp;</label>
+          <button id="create-manual-receipt" type="submit">Beleg anlegen</button>
+        </div>
+      </div>
+    </form>
+  </div>
+{% endblock %}

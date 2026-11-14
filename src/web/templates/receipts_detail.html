@@ -8,16 +8,16 @@
 
   <div class="card">
     <h2>Status</h2>
-    <p class="{% if row.status == 'Extracted' %}status-ok{% else %}status-bad{% endif %}">
+    <p class="{% if row.status in ['Extracted', 'Manual'] %}status-ok{% else %}status-bad{% endif %}">
       {{ row.status|status_de }}
     </p>
     {% if row.error %}
     <p class="flash err">{{ row.error }}</p>
     {% endif %}
-    <p class="muted">Originaldatei:
+    <p class="muted">{% if is_manual %}Manuell erfasst, kein Originaldokument.{% else %}Originaldatei:
       {% if path %}
       <a href="/receipts/file?path={{ path|urlencode }}" target="_blank" rel="noopener noreferrer"><code>{{ path }}</code></a>
-      {% else %}—{% endif %}
+      {% else %}—{% endif %}{% endif %}
     </p>
     <form action="/receipts/delete" method="post"
           onsubmit="return confirm('Beleg „{{ file_name }}“ wirklich löschen?');">
@@ -28,6 +28,24 @@
 
   <div class="card">
     <h2>Übersicht</h2>
+    {% if is_manual %}
+    <form action="/receipts/detail/manual" method="post" class="row">
+      <input type="hidden" name="path" value="{{ path }}">
+      <div class="field grow">
+        <label for="manual-merchant">Händler</label>
+        <input id="manual-merchant" type="text" name="merchant" value="{{ result.merchant or '' }}" required>
+      </div>
+      <div class="field">
+        <label for="manual-date">Datum</label>
+        <input id="manual-date" type="date" name="receipt_date" value="{{ effective_date }}" required>
+      </div>
+      <div class="field">
+        <label class="label-spacer" for="manual-details-save">&nbsp;</label>
+        <button id="manual-details-save" type="submit">Details speichern</button>
+      </div>
+    </form>
+    <p><strong>Summe:</strong> {% if result.total is not none %}{{ result.total|total_de }}{% else %}—{% endif %}</p>
+    {% else %}
     <table>
       <tbody>
         <tr><th>Händler</th><td>{{ result.merchant or "—" }}</td></tr>
@@ -40,8 +58,10 @@
         <tr><th>Hinweise</th><td class="muted">{{ result.notes or row.error or "—" }}</td></tr>
       </tbody>
     </table>
+    {% endif %}
   </div>
 
+  {% if not is_manual %}
   <div class="card">
     <h2>Datumskorrektur</h2>
     <p class="muted">Permanente Korrektur des Belegdatums. Das OCR-Datum bleibt erhalten und wird bei erneutem Scannen nicht überschrieben.</p>
@@ -62,11 +82,36 @@
       </div>
     </form>
   </div>
+  {% endif %}
 
   <div class="card">
     <h2>Positionen ({{ items|length }})</h2>
     <p class="muted">Kategorien gelten global für gleich lautende Belegzeilen. Beträge gelten nur für diesen Beleg. Beim Speichern werden nur geänderte Zuordnungen und Beträge gesendet. Punkt oder Komma sind erlaubt (z. B. 7.92 oder 7,92).</p>
     {% if items %}
+    {% if is_manual %}
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Beschreibung</th><th class="num">Menge</th><th class="num">Betrag</th><th>Kategorie</th><th></th></tr></thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td>
+              <form id="manual-item-{{ item.id }}" action="/receipts/detail/manual/items/update" method="post">
+                <input type="hidden" name="path" value="{{ path }}">
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <input type="text" name="description" value="{{ item.description }}" required>
+              </form>
+            </td>
+            <td class="num"><input form="manual-item-{{ item.id }}" type="text" name="quantity" inputmode="decimal" class="amount-input" value="{{ item.quantity }}" required></td>
+            <td class="num"><input form="manual-item-{{ item.id }}" type="text" name="amount" inputmode="decimal" class="amount-input" value="{% if item.amount is not none %}{{ "%.2f"|format(item.amount) }}{% endif %}" required></td>
+            <td><input form="manual-item-{{ item.id }}" type="text" name="category" list="receipt-detail-category-suggestions" value="{{ item.category }}"></td>
+            <td><button form="manual-item-{{ item.id }}" type="submit">Speichern</button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
     <form id="receipt-detail-categories-form" action="/receipts/detail/categories" method="post">
       <input type="hidden" name="path" value="{{ path }}">
       <div class="row" style="margin-bottom:0.75rem;">
@@ -152,6 +197,7 @@
         });
       })();
     </script>
+    {% endif %}
     {% else %}
     <p class="muted">Keine Positionen erkannt.</p>
     {% endif %}

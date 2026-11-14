@@ -334,7 +334,9 @@ def prune_missing() -> int:
     """Delete DB rows whose receipt file no longer exists. Returns count removed."""
     conn = ensure_db()
     try:
-        rows = conn.execute("SELECT id, path FROM receipts").fetchall()
+        rows = conn.execute(
+            "SELECT id, path FROM receipts WHERE COALESCE(status, '') != 'Manual'"
+        ).fetchall()
         removed = 0
         for row in rows:
             raw = row["path"]
@@ -352,6 +354,137 @@ def prune_missing() -> int:
         return removed
     finally:
         conn.close()
+
+
+def create_manual_receipt(
+    path: str | Path,
+    *,
+    merchant: str,
+    date: str,
+    description: str,
+    quantity: float,
+    amount: float,
+    category: str = "",
+) -> None:
+    """Create a receipt record without an attached file."""
+    stored_path = _normalize_path(path)
+    now = _utc_now_iso()
+    conn = ensure_db()
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO receipts (
+                path, file_name, file_hash, status, error, merchant,
+                date_extracted, date_override, total, subtotal, tax,
+                merchant_category, notes, raw_text, extracted_at, updated_at
+            ) VALUES (?, ?, '', 'Manual', '', ?, NULL, ?, ?, NULL, NULL, '', '', '', ?, ?)
+            """,
+            (
+                stored_path,
+                f"Manueller Beleg - {merchant}",
+                merchant,
+                date,
+                float(amount),
+                now,
+                now,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO receipt_items (
+                receipt_id, sort_index, description, quantity, amount, category
+            ) VALUES (?, 0, ?, ?, ?, ?)
+            """,
+            (int(cur.lastrowid), description, float(quantity), float(amount), category),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def update_manual_receipt(
+    path: str | Path, *, merchant: str, date: str
+) -> bool:
+    """Update the editable header fields for a manual receipt."""
+    conn = ensure_db()
+    try:
+        receipt_id = _receipt_id_for_path(conn, path)
+        if receipt_id is None:
+            return False
+        cur = conn.execute(
+            """
+            UPDATE receipts
+            SET merchant = ?, file_name = ?, date_override = ?, updated_at = ?
+            WHERE id = ? AND status = 'Manual'
+            """,
+            (
+                merchant,
+                f"Manueller Beleg - {merchant}",
+                date,
+                _utc_now_iso(),
+                receipt_id,
+            ),
+        )
+        conn.commit()
+        return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
+def update_manual_receipt_item(
+    path: str | Path,
+    *,
+    item_id: int,
+    description: str,
+    quantity: float,
+    amount: float,
+    category: str,
+) -> bool:
+    """Update one expense line and the derived total of a manual receipt."""
+    conn = ensure_db()
+    try:
+        receipt_id = _receipt_id_for_path(conn, path)
+        if receipt_id is None:
+            return False
+        cur = conn.execute(
+            """
+            UPDATE receipt_items
+            SET description = ?, quantity = ?, amount = ?, category = ?
+            WHERE id = ? AND receipt_id = ?
+              AND EXISTS (SELECT 1 FROM receipts WHERE id = ? AND status = 'Manual')
+            """,
+            (
+                description,
+                float(quantity),
+                float(amount),
+                category,
+                int(item_id),
+                receipt_id,
+                receipt_id,
+            ),
+        )
+        if not cur.rowcount:
+            return False
+        _refresh_manual_total(conn, receipt_id)
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def _refresh_manual_total(conn: sqlite3.Connection, receipt_id: int) -> None:
+    """Keep a manual receipt's total equal to the sum of its expense lines."""
+    conn.execute(
+        """
+        UPDATE receipts
+        SET total = (
+            SELECT COALESCE(SUM(amount), 0)
+            FROM receipt_items WHERE receipt_id = ?
+        ), updated_at = ?
+        WHERE id = ? AND status = 'Manual'
+        """,
+        (receipt_id, _utc_now_iso(), receipt_id),
+    )
 
 
 def clear_all_receipts() -> None:
@@ -412,10 +545,8 @@ def update_item_amounts(path: str | Path, updates: list[tuple[int, float]]) -> i
             )
             changed += 1
         if changed:
-            conn.execute(
-                "UPDATE receipts SET updated_at = ? WHERE id = ?",
-                (_utc_now_iso(), receipt_id),
-            )
+            _refresh_manual_total(conn, receipt_id)
+            conn.execute("UPDATE receipts SET updated_at = ? WHERE id = ?", (_utc_now_iso(), receipt_id))
             conn.commit()
         return changed
     finally:
@@ -463,6 +594,7 @@ def add_receipt_item(
             "UPDATE receipts SET updated_at = ? WHERE id = ?",
             (_utc_now_iso(), receipt_id),
         )
+        _refresh_manual_total(conn, receipt_id)
         conn.commit()
         return int(cur.lastrowid)
     finally:
@@ -486,6 +618,7 @@ def delete_receipt_item(path: str | Path, item_id: int) -> bool:
             "UPDATE receipts SET updated_at = ? WHERE id = ?",
             (_utc_now_iso(), receipt_id),
         )
+        _refresh_manual_total(conn, receipt_id)
         conn.commit()
         return True
     finally:

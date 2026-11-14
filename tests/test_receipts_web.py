@@ -1022,6 +1022,88 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
                 ["item-alpha", "item-beta"],
             )
 
+    def test_manual_receipt_create_edit_and_survive_listing_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp)
+            response = client.post(
+                "/receipts/manual/new",
+                data={
+                    "merchant": "Wochenmarkt",
+                    "receipt_date": "2026-11-14",
+                    "description": "Äpfel",
+                    "quantity": "2",
+                    "amount": "3,50",
+                    "category": "Obst",
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 303)
+            location = response.headers["location"]
+            path = location.split("path=", 1)[1].split("&", 1)[0]
+            from urllib.parse import unquote
+
+            path = unquote(path)
+            self.assertFalse(Path(path).exists())
+            row = receipts_db.get_row_by_path(path)
+            self.assertEqual(row["status"], "Manual")
+            self.assertAlmostEqual(row["total"], 3.5)
+            item = row["result"]["items"][0]
+
+            page = client.get(f"/receipts/detail?path={path}")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn('action="/receipts/detail/manual"', page.text)
+            self.assertIn('action="/receipts/detail/manual/items/update"', page.text)
+            self.assertIn("Manuell erfasst", page.text)
+
+            updated = client.post(
+                "/receipts/detail/manual",
+                data={
+                    "path": path,
+                    "merchant": "Neuer Markt",
+                    "receipt_date": "2026-11-13",
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(updated.status_code, 303)
+            added = client.post(
+                "/receipts/detail/items/add",
+                data={
+                    "path": path,
+                    "description": "Brot",
+                    "quantity": "1",
+                    "amount": "2,00",
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(added.status_code, 303)
+            update_item = client.post(
+                "/receipts/detail/manual/items/update",
+                data={
+                    "path": path,
+                    "item_id": str(item["id"]),
+                    "description": "Birnen",
+                    "quantity": "3",
+                    "amount": "4,25",
+                    "category": "Obst",
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(update_item.status_code, 303)
+            edited = receipts_db.get_row_by_path(path)
+            self.assertEqual(edited["merchant"], "Neuer Markt")
+            self.assertEqual(edited["date"], "2026-11-13")
+            self.assertEqual(
+                [line["description"] for line in edited["result"]["items"]],
+                ["Birnen", "Brot"],
+            )
+            self.assertAlmostEqual(edited["total"], 6.25)
+
+            listing = client.get("/receipts")
+            self.assertEqual(listing.status_code, 200)
+            self.assertIn("Neuer Markt", listing.text)
+            self.assertIn("6.25 €", listing.text)
+            self.assertIsNotNone(receipts_db.get_row_by_path(path))
+
 
 class RulesRenameWebTests(unittest.TestCase):
     """HTTP tests for POST /rules/rename (rules + receipt category strings)."""

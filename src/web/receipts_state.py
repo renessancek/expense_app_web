@@ -229,6 +229,8 @@ def format_status_de(status: str | None) -> str:
     """German label for an import-row status."""
     if status == "Extracted":
         return "Extrahiert"
+    if status == "Manual":
+        return "Manuell"
     if status == "Failed":
         return "Fehler"
     return status or ""
@@ -293,7 +295,7 @@ def aggregate_receipt_items(rows: list[dict] | None) -> list[dict]:
     categories = load_receipt_item_categories()
     buckets: dict[tuple[str, str], dict] = {}
     for row in rows or []:
-        if row.get("status") != "Extracted":
+        if row.get("status") not in {"Extracted", "Manual"}:
             continue
         result = row.get("result") or {}
         date = row.get("date") or result.get("date")

@@ -9,7 +9,7 @@ A local FastAPI web app for importing, categorizing, and reviewing bank-statemen
 - Transaction list with category, month, and text filters
 - Rules: list, add, edit keywords, delete, import JSON/CSV, restore latest backup
 - Auswertung: yearly statistics report on the web (category filter, former Excel sheets)
-- **Belege (OCR):** upload images/PDFs or scan `{EXPENSE_DATA_DIR}/receipts`, show merchant/date/total/items — **not** written into Transactions
+- **Belege (OCR):** upload images/PDFs or scan `{EXPENSE_DATA_DIR}/receipts`, show merchant/date/total/items — **not** written into Transactions; manual receipts can also be created and edited without an attached file
 - Optional HTTP Basic auth via `EXPENSE_AUTH_USER` / `EXPENSE_AUTH_PASSWORD`
 
 ## Quick start (Docker Compose)

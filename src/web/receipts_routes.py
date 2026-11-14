@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import mimetypes
+from datetime import date
 from pathlib import Path
+from secrets import token_hex
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -254,6 +256,17 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 f"/receipts?error={quote('Ungültiger Dateipfad.')}",
                 status_code=303,
             )
+        existing = find_row_by_path(resolved)
+        if existing and existing.get("status") == "Manual":
+            if not delete_receipt_from_cache(resolved):
+                return RedirectResponse(
+                    f"/receipts?error={quote('Manueller Beleg nicht gefunden.')}",
+                    status_code=303,
+                )
+            return RedirectResponse(
+                f"/receipts?message={quote('Manueller Beleg gelöscht.')}",
+                status_code=303,
+            )
         if not resolved.is_file():
             # File already gone — still purge cache so Positionen don't linger.
             delete_receipt_from_cache(resolved)
@@ -273,6 +286,72 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
         delete_receipt_from_cache(resolved)
         return RedirectResponse(
             f"/receipts?message={quote(f'{name} gelöscht.')}",
+            status_code=303,
+        )
+
+    @app.get("/receipts/manual/new", response_class=HTMLResponse)
+    async def manual_receipt_new(
+        request: Request, _: AuthDep, error: str = ""
+    ):
+        return templates.TemplateResponse(
+            request,
+            "receipt_manual.html",
+            {
+                "title": "Manuellen Beleg erfassen",
+                "nav": "receipts",
+                "today": date.today().isoformat(),
+                "error": error,
+            },
+        )
+
+    @app.post("/receipts/manual/new")
+    async def manual_receipt_create(
+        _: AuthDep,
+        merchant: str = Form(""),
+        receipt_date: str = Form(""),
+        description: str = Form(""),
+        quantity: str = Form("1"),
+        amount: str = Form(""),
+        category: str = Form(""),
+    ):
+        merchant = merchant.strip()
+        description = description.strip()
+        try:
+            parsed_date = date.fromisoformat(receipt_date.strip())
+        except ValueError:
+            return RedirectResponse(
+                f"/receipts/manual/new?error={quote('Bitte ein gültiges Datum angeben.')}",
+                status_code=303,
+            )
+        parsed_amount = _parse_line_amount(amount)
+        parsed_quantity = _parse_line_quantity(quantity)
+        if not merchant or not description:
+            error = "Händler und Beschreibung sind erforderlich."
+        elif parsed_amount is None:
+            error = "Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben."
+        elif parsed_quantity is None:
+            error = "Menge konnte nicht gelesen werden."
+        else:
+            error = ""
+        if error:
+            return RedirectResponse(
+                f"/receipts/manual/new?error={quote(error)}",
+                status_code=303,
+            )
+        resolved = (receipts_dir() / "manual" / f"{token_hex(16)}.manual").resolve()
+        receipts_db.create_manual_receipt(
+            resolved,
+            merchant=merchant,
+            date=parsed_date.isoformat(),
+            description=description,
+            quantity=parsed_quantity,
+            amount=parsed_amount,
+            category=category.strip(),
+        )
+        if category.strip():
+            set_receipt_item_category(description, category.strip())
+        return RedirectResponse(
+            f"/receipts/detail?path={quote(str(resolved))}&message={quote('Manueller Beleg angelegt.')}",
             status_code=303,
         )
 
@@ -362,6 +441,7 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 "category_suggestions": suggestions,
                 "file_name": row.get("file") or resolved.name,
                 "path": str(resolved),
+                "is_manual": row.get("status") == "Manual",
                 "date_extracted": row.get("date_extracted")
                 or result.get("date_extracted")
                 or "",
@@ -372,6 +452,104 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 "message": message,
                 "error": error,
             },
+        )
+
+    @app.post("/receipts/detail/manual")
+    async def receipts_detail_manual_update(
+        _: AuthDep,
+        path: str = Form(""),
+        merchant: str = Form(""),
+        receipt_date: str = Form(""),
+    ):
+        resolved = resolve_under_receipts(path)
+        if resolved is None:
+            return RedirectResponse(
+                f"/receipts?error={quote('Ungültiger Dateipfad.')}",
+                status_code=303,
+            )
+        detail_url = f"/receipts/detail?path={quote(str(resolved))}"
+        merchant = merchant.strip()
+        try:
+            parsed_date = date.fromisoformat(receipt_date.strip())
+        except ValueError:
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Bitte ein gültiges Datum angeben.')}",
+                status_code=303,
+            )
+        if not merchant:
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Händler darf nicht leer sein.')}",
+                status_code=303,
+            )
+        if not receipts_db.update_manual_receipt(
+            resolved, merchant=merchant, date=parsed_date.isoformat()
+        ):
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Manueller Beleg nicht gefunden.')}",
+                status_code=303,
+            )
+        return RedirectResponse(
+            f"{detail_url}&message={quote('Belegdetails gespeichert.')}",
+            status_code=303,
+        )
+
+    @app.post("/receipts/detail/manual/items/update")
+    async def receipts_detail_manual_item_update(
+        _: AuthDep,
+        path: str = Form(""),
+        item_id: str = Form(""),
+        description: str = Form(""),
+        quantity: str = Form(""),
+        amount: str = Form(""),
+        category: str = Form(""),
+    ):
+        resolved = resolve_under_receipts(path)
+        if resolved is None:
+            return RedirectResponse(
+                f"/receipts?error={quote('Ungültiger Dateipfad.')}",
+                status_code=303,
+            )
+        detail_url = f"/receipts/detail?path={quote(str(resolved))}"
+        try:
+            parsed_id = int(item_id)
+        except ValueError:
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Ungültige Position.')}",
+                status_code=303,
+            )
+        parsed_description = description.strip()
+        parsed_quantity = _parse_line_quantity(quantity)
+        parsed_amount = _parse_line_amount(amount)
+        if not parsed_description:
+            error = "Beschreibung darf nicht leer sein."
+        elif parsed_quantity is None:
+            error = "Menge konnte nicht gelesen werden."
+        elif parsed_amount is None:
+            error = "Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben."
+        else:
+            error = ""
+        if error:
+            return RedirectResponse(
+                f"{detail_url}&error={quote(error)}",
+                status_code=303,
+            )
+        parsed_category = category.strip()
+        if not receipts_db.update_manual_receipt_item(
+            resolved,
+            item_id=parsed_id,
+            description=parsed_description,
+            quantity=parsed_quantity,
+            amount=parsed_amount,
+            category=parsed_category,
+        ):
+            return RedirectResponse(
+                f"{detail_url}&error={quote('Position nicht gefunden.')}",
+                status_code=303,
+            )
+        set_receipt_item_category(parsed_description, parsed_category)
+        return RedirectResponse(
+            f"{detail_url}&message={quote('Position gespeichert.')}",
+            status_code=303,
         )
 
     @app.post("/receipts/detail/date")

@@ -10,6 +10,7 @@
     <p class="muted">Extraktion zeigt Händler, Datum, Summe und Positionen — es wird nichts in die Transaktionen geschrieben.
       Digitale PDFs brauchen kein Tesseract; gescannte PDFs und Fotos schon (im Docker-Image enthalten).</p>
     <div class="row">
+      <a class="btn secondary" href="/receipts/manual/new">Manuellen Beleg erfassen</a>
       <form action="/receipts/upload" method="post" enctype="multipart/form-data">
         <div class="field">
           <label for="files">Bilder / PDFs</label>
@@ -51,9 +52,9 @@
           </thead>
           <tbody>
             {% for row in rows %}
-            <tr class="{% if row.status != 'Extracted' %}row-warn{% endif %}">
+            <tr class="{% if row.status not in ['Extracted', 'Manual'] %}row-warn{% endif %}">
               <td>{{ row.file }}</td>
-              <td class="{% if row.status == 'Extracted' %}status-ok{% else %}status-bad{% endif %}">
+              <td class="{% if row.status in ['Extracted', 'Manual'] %}status-ok{% else %}status-bad{% endif %}">
                 {{ row.status|status_de }}
               </td>
               <td>{{ row.merchant or "—" }}</td>
