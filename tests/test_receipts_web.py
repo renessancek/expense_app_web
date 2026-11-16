@@ -1053,6 +1053,7 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertEqual(page.status_code, 200)
             self.assertIn('action="/receipts/detail/manual"', page.text)
             self.assertIn('action="/receipts/detail/manual/items/update"', page.text)
+            self.assertIn('action="/receipts/detail/items/delete"', page.text)
             self.assertIn("Manuell erfasst", page.text)
 
             updated = client.post(
@@ -1103,6 +1104,19 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertIn("Neuer Markt", listing.text)
             self.assertIn("6.25 €", listing.text)
             self.assertIsNotNone(receipts_db.get_row_by_path(path))
+
+            deleted = client.post(
+                "/receipts/detail/items/delete",
+                data={"path": path, "delete_id": str(edited["result"]["items"][1]["id"])},
+                follow_redirects=False,
+            )
+            self.assertEqual(deleted.status_code, 303)
+            remaining = receipts_db.get_row_by_path(path)
+            self.assertEqual(
+                [line["description"] for line in remaining["result"]["items"]],
+                ["Birnen"],
+            )
+            self.assertAlmostEqual(remaining["total"], 4.25)
 
 
 class RulesRenameWebTests(unittest.TestCase):
