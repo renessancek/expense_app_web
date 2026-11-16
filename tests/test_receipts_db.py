@@ -63,8 +63,8 @@ class ReceiptsDbTests(unittest.TestCase):
                 "notes": "ok",
                 "raw_text": "Markt\n...",
                 "items": [
-                    {"description": "Milch", "quantity": 1, "amount": 1.29, "category": ""},
-                    {"description": "Brot", "quantity": 2, "amount": 3.0, "category": "Backwaren"},
+                    {"description": "Milch", "amount": 1.29, "category": ""},
+                    {"description": "Brot", "amount": 3.0, "category": "Backwaren"},
                 ],
             },
         }
@@ -81,6 +81,57 @@ class ReceiptsDbTests(unittest.TestCase):
         self.assertEqual(loaded["result"]["items"][0]["description"], "Milch")
         self.assertEqual(loaded["result"]["items"][1]["category"], "Backwaren")
         self.assertEqual(loaded["result"]["date"], "2024-05-01")
+        self.assertNotIn("quantity", loaded["result"]["items"][0])
+        conn = receipts_db.ensure_db()
+        try:
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(receipt_items)")
+            }
+            self.assertNotIn("quantity", columns)
+        finally:
+            conn.close()
+
+    def test_existing_quantity_column_is_removed_without_losing_items(self):
+        path = Path(self.tmp) / "receipts" / "legacy.pdf"
+        path.write_bytes(b"%PDF-1")
+        receipts_db.upsert_row_from_import_dict(
+            {
+                "path": str(path),
+                "file": "legacy.pdf",
+                "status": "Extracted",
+                "date": "2024-05-01",
+                "result": {
+                    "items": [
+                        {
+                            "description": "Brot",
+                            "amount": 4.25,
+                            "category": "Backwaren",
+                        }
+                    ]
+                },
+            }
+        )
+        conn = receipts_db.ensure_db()
+        try:
+            conn.execute("ALTER TABLE receipt_items ADD COLUMN quantity REAL")
+            conn.execute("UPDATE receipt_items SET quantity = 3")
+            conn.commit()
+        finally:
+            conn.close()
+
+        receipts_db.reset_schema_flag()
+        conn = receipts_db.ensure_db()
+        try:
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(receipt_items)")
+            }
+            self.assertNotIn("quantity", columns)
+        finally:
+            conn.close()
+        item = receipts_db.get_row_by_path(path)["result"]["items"][0]
+        self.assertEqual(item["description"], "Brot")
+        self.assertEqual(item["category"], "Backwaren")
+        self.assertAlmostEqual(item["amount"], 4.25)
 
     def test_hash_skip_unchanged(self):
         path = Path(self.tmp) / "receipts" / "same.pdf"
@@ -210,8 +261,8 @@ class ReceiptsDbTests(unittest.TestCase):
                     "total": 5.0,
                     "merchant_category": "AltKat",
                     "items": [
-                        {"description": "Milch", "quantity": 1, "amount": 1.0, "category": "AltKat"},
-                        {"description": "Brot", "quantity": 1, "amount": 2.0, "category": "Andere"},
+                        {"description": "Milch", "amount": 1.0, "category": "AltKat"},
+                        {"description": "Brot", "amount": 2.0, "category": "Andere"},
                     ],
                 },
             },
@@ -345,7 +396,7 @@ class ReceiptsDbTests(unittest.TestCase):
                 "result": {
                     "date": "2024-06-01",
                     "items": [
-                        {"description": "Gurken", "quantity": 1, "amount": 1.92},
+                        {"description": "Gurken", "amount": 1.92},
                     ],
                 },
             },
@@ -359,7 +410,7 @@ class ReceiptsDbTests(unittest.TestCase):
                 "date": "2024-06-02",
                 "result": {
                     "date": "2024-06-02",
-                    "items": [{"description": "Gurken", "quantity": 1, "amount": 1.92}],
+                    "items": [{"description": "Gurken", "amount": 1.92}],
                 },
             },
             file_hash="h2",
@@ -379,7 +430,6 @@ class ReceiptsDbTests(unittest.TestCase):
         new_id = receipts_db.add_receipt_item(
             path,
             description="Avocado",
-            quantity=1,
             amount=2.5,
             category="",
         )
@@ -404,7 +454,6 @@ class ReceiptsDbTests(unittest.TestCase):
             merchant="Wochenmarkt",
             date="2026-11-14",
             description="Äpfel",
-            quantity=2,
             amount=3.5,
             category="Obst",
         )
@@ -422,7 +471,6 @@ class ReceiptsDbTests(unittest.TestCase):
                 path,
                 item_id=item["id"],
                 description="Birnen",
-                quantity=3,
                 amount=4.25,
                 category="Obst",
             )

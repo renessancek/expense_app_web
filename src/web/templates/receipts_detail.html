@@ -91,7 +91,7 @@
     {% if is_manual %}
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Beschreibung</th><th class="num">Menge</th><th class="num">Betrag</th><th>Kategorie</th><th></th></tr></thead>
+        <thead><tr><th>Beschreibung</th><th class="num">Betrag</th><th>Kategorie</th><th></th></tr></thead>
         <tbody>
           {% for item in items %}
           <tr>
@@ -102,7 +102,6 @@
                 <input type="text" name="description" value="{{ item.description }}" required>
               </form>
             </td>
-            <td class="num"><input form="manual-item-{{ item.id }}" type="text" name="quantity" inputmode="decimal" class="amount-input" value="{{ item.quantity }}" required></td>
             <td class="num"><input form="manual-item-{{ item.id }}" type="text" name="amount" inputmode="decimal" class="amount-input" value="{% if item.amount is not none %}{{ "%.2f"|format(item.amount) }}{% endif %}" required></td>
             <td><input form="manual-item-{{ item.id }}" type="text" name="category" list="receipt-detail-category-suggestions" value="{{ item.category }}"></td>
             <td>
@@ -132,7 +131,6 @@
           <thead>
             <tr>
               <th>Beschreibung</th>
-              <th class="num">Menge</th>
               <th class="num">Betrag</th>
               <th>Kategorie</th>
               <th></th>
@@ -142,7 +140,6 @@
             {% for item in items %}
             <tr class="receipt-cat-row">
               <td>{{ item.description }}</td>
-              <td class="num">{{ item.quantity }}</td>
               <td class="num">
                 <input type="hidden" name="item_id" value="{{ item.id }}">
                 <input id="detail-amount-{{ loop.index }}" type="text" name="amount" inputmode="decimal"
@@ -217,11 +214,6 @@
         <div class="field grow">
           <label for="new-item-description">Beschreibung</label>
           <input id="new-item-description" type="text" name="description" autocomplete="off" required>
-        </div>
-        <div class="field">
-          <label for="new-item-quantity">Menge</label>
-          <input id="new-item-quantity" type="text" name="quantity" inputmode="decimal"
-                 class="amount-input" autocomplete="off" placeholder="1">
         </div>
         <div class="field">
           <label for="new-item-amount">Betrag (€)</label>

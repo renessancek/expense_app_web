@@ -121,16 +121,6 @@ def _parse_line_amount(raw: str) -> float | None:
     return -value if negative else value
 
 
-def _parse_line_quantity(raw: str) -> float | None:
-    """Parse a quantity. Blank means 1. Rejects negatives and non-numbers."""
-    text = (raw or "").strip()
-    if not text:
-        return 1.0
-    if text.startswith("-"):
-        return None
-    return parse_amount_input(text)
-
-
 def _detail_items_with_mapping(raw_items: list | None) -> list[dict]:
     """Copy line items with effective category for the detail form.
 
@@ -310,7 +300,6 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
         merchant: str = Form(""),
         receipt_date: str = Form(""),
         description: str = Form(""),
-        quantity: str = Form("1"),
         amount: str = Form(""),
         category: str = Form(""),
     ):
@@ -324,13 +313,10 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 status_code=303,
             )
         parsed_amount = _parse_line_amount(amount)
-        parsed_quantity = _parse_line_quantity(quantity)
         if not merchant or not description:
             error = "Händler und Beschreibung sind erforderlich."
         elif parsed_amount is None:
             error = "Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben."
-        elif parsed_quantity is None:
-            error = "Menge konnte nicht gelesen werden."
         else:
             error = ""
         if error:
@@ -344,7 +330,6 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
             merchant=merchant,
             date=parsed_date.isoformat(),
             description=description,
-            quantity=parsed_quantity,
             amount=parsed_amount,
             category=category.strip(),
         )
@@ -499,7 +484,6 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
         path: str = Form(""),
         item_id: str = Form(""),
         description: str = Form(""),
-        quantity: str = Form(""),
         amount: str = Form(""),
         category: str = Form(""),
     ):
@@ -518,12 +502,9 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 status_code=303,
             )
         parsed_description = description.strip()
-        parsed_quantity = _parse_line_quantity(quantity)
         parsed_amount = _parse_line_amount(amount)
         if not parsed_description:
             error = "Beschreibung darf nicht leer sein."
-        elif parsed_quantity is None:
-            error = "Menge konnte nicht gelesen werden."
         elif parsed_amount is None:
             error = "Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben."
         else:
@@ -538,7 +519,6 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
             resolved,
             item_id=parsed_id,
             description=parsed_description,
-            quantity=parsed_quantity,
             amount=parsed_amount,
             category=parsed_category,
         ):
@@ -655,7 +635,6 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
         _: AuthDep,
         path: str = Form(""),
         description: str = Form(""),
-        quantity: str = Form(""),
         amount: str = Form(""),
         category: str = Form(""),
     ):
@@ -679,17 +658,10 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 f"{detail_url}&error={quote('Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben.')}",
                 status_code=303,
             )
-        parsed_qty = _parse_line_quantity(quantity)
-        if parsed_qty is None:
-            return RedirectResponse(
-                f"{detail_url}&error={quote('Menge konnte nicht gelesen werden.')}",
-                status_code=303,
-            )
         cat = (category or "").strip()
         new_id = receipts_db.add_receipt_item(
             resolved,
             description=desc,
-            quantity=parsed_qty,
             amount=parsed_amount,
             category=cat,
         )

@@ -116,7 +116,7 @@ class TestParseReceiptText(unittest.TestCase):
         descriptions = [item["description"] for item in parsed["items"]]
         self.assertEqual(descriptions, ["Vollmilch 1L", "Bananen", "Brot"])
         self.assertEqual(parsed["items"][0]["amount"], 1.29)
-        self.assertEqual(parsed["items"][1]["quantity"], 2.0)
+        self.assertNotIn("quantity", parsed["items"][1])
         self.assertNotIn("Kartenzahlung", descriptions)
         self.assertNotIn("MwSt 7%", descriptions)
         self.assertNotIn("SUMME EUR", descriptions)
@@ -134,7 +134,7 @@ class TestParseReceiptText(unittest.TestCase):
         )
         by_name = {item["description"]: item for item in parsed["items"]}
         self.assertIn("SPAR BIO-KORNSP.SES.", by_name)
-        self.assertEqual(by_name["SPAR BIO-KORNSP.SES."]["quantity"], 2.0)
+        self.assertNotIn("quantity", by_name["SPAR BIO-KORNSP.SES."])
         self.assertEqual(by_name["SPAR BIO-KORNSP.SES."]["amount"], 1.98)
         self.assertEqual(by_name["SPAR BIO-JOGURT"]["amount"], 0.90)
         descriptions = [item["description"] for item in parsed["items"]]
@@ -291,7 +291,7 @@ class TestAmazonInvoice(unittest.TestCase):
         self.assertIn("Intenso", item["description"])
         self.assertIn("USB Stick", item["description"])
         self.assertNotIn("ASIN", item["description"])
-        self.assertEqual(item["quantity"], 1.0)
+        self.assertNotIn("quantity", item)
         self.assertEqual(item["amount"], 34.85)
         descriptions = [row["description"] for row in parsed["items"]]
         self.assertNotIn("Versandkosten", descriptions)

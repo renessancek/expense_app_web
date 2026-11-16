@@ -48,7 +48,6 @@ CREATE TABLE IF NOT EXISTS receipt_items (
     receipt_id INTEGER NOT NULL,
     sort_index INTEGER NOT NULL DEFAULT 0,
     description TEXT,
-    quantity REAL,
     amount REAL,
     category TEXT,
     FOREIGN KEY (receipt_id) REFERENCES receipts(id) ON DELETE CASCADE
@@ -105,6 +104,51 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def _migrate_receipt_items_without_quantity(conn: sqlite3.Connection) -> None:
+    """Drop the legacy item quantity column without losing receipt line data."""
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(receipt_items)")
+    }
+    if "quantity" not in columns:
+        return
+
+    conn.execute("BEGIN")
+    try:
+        conn.execute("DROP INDEX IF EXISTS idx_receipt_items_receipt_id")
+        conn.execute(
+            """
+            CREATE TABLE receipt_items_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                receipt_id INTEGER NOT NULL,
+                sort_index INTEGER NOT NULL DEFAULT 0,
+                description TEXT,
+                amount REAL,
+                category TEXT,
+                FOREIGN KEY (receipt_id) REFERENCES receipts(id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO receipt_items_new (
+                id, receipt_id, sort_index, description, amount, category
+            )
+            SELECT id, receipt_id, sort_index, description, amount, category
+            FROM receipt_items
+            """
+        )
+        conn.execute("DROP TABLE receipt_items")
+        conn.execute("ALTER TABLE receipt_items_new RENAME TO receipt_items")
+        conn.execute(
+            "CREATE INDEX idx_receipt_items_receipt_id ON receipt_items(receipt_id)"
+        )
+    except Exception:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
+
+
 def init_schema(conn: sqlite3.Connection | None = None) -> None:
     """Create tables if missing; migrate categories JSON when table is empty."""
     global _SCHEMA_READY_FOR
@@ -113,6 +157,7 @@ def init_schema(conn: sqlite3.Connection | None = None) -> None:
         conn = connect()
     try:
         conn.executescript(_SCHEMA_SQL)
+        _migrate_receipt_items_without_quantity(conn)
         conn.commit()
         migrate_categories_from_json(conn)
         _SCHEMA_READY_FOR = str(db_path())
@@ -129,6 +174,7 @@ def ensure_db() -> sqlite3.Connection:
         conn = connect()
         if _SCHEMA_READY_FOR != path:
             conn.executescript(_SCHEMA_SQL)
+            _migrate_receipt_items_without_quantity(conn)
             conn.commit()
             migrate_categories_from_json(conn)
             _SCHEMA_READY_FOR = path
@@ -202,7 +248,6 @@ def _row_from_db(
                 {
                     "id": item["id"],
                     "description": item["description"],
-                    "quantity": item["quantity"],
                     "amount": item["amount"],
                     "category": item["category"] or "",
                 }
@@ -362,7 +407,6 @@ def create_manual_receipt(
     merchant: str,
     date: str,
     description: str,
-    quantity: float,
     amount: float,
     category: str = "",
 ) -> None:
@@ -392,10 +436,10 @@ def create_manual_receipt(
         conn.execute(
             """
             INSERT INTO receipt_items (
-                receipt_id, sort_index, description, quantity, amount, category
-            ) VALUES (?, 0, ?, ?, ?, ?)
+                receipt_id, sort_index, description, amount, category
+            ) VALUES (?, 0, ?, ?, ?)
             """,
-            (int(cur.lastrowid), description, float(quantity), float(amount), category),
+            (int(cur.lastrowid), description, float(amount), category),
         )
         conn.commit()
     finally:
@@ -436,7 +480,6 @@ def update_manual_receipt_item(
     *,
     item_id: int,
     description: str,
-    quantity: float,
     amount: float,
     category: str,
 ) -> bool:
@@ -449,13 +492,12 @@ def update_manual_receipt_item(
         cur = conn.execute(
             """
             UPDATE receipt_items
-            SET description = ?, quantity = ?, amount = ?, category = ?
+            SET description = ?, amount = ?, category = ?
             WHERE id = ? AND receipt_id = ?
               AND EXISTS (SELECT 1 FROM receipts WHERE id = ? AND status = 'Manual')
             """,
             (
                 description,
-                float(quantity),
                 float(amount),
                 category,
                 int(item_id),
@@ -557,7 +599,6 @@ def add_receipt_item(
     path: str | Path,
     *,
     description: str,
-    quantity: float | None,
     amount: float,
     category: str = "",
 ) -> int | None:
@@ -578,14 +619,13 @@ def add_receipt_item(
         cur = conn.execute(
             """
             INSERT INTO receipt_items (
-                receipt_id, sort_index, description, quantity, amount, category
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                receipt_id, sort_index, description, amount, category
+            ) VALUES (?, ?, ?, ?, ?)
             """,
             (
                 receipt_id,
                 sort_index,
                 description,
-                quantity,
                 float(amount),
                 (category or "").strip(),
             ),
@@ -839,14 +879,13 @@ def upsert_row_from_import_dict(
             conn.execute(
                 """
                 INSERT INTO receipt_items (
-                    receipt_id, sort_index, description, quantity, amount, category
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    receipt_id, sort_index, description, amount, category
+                ) VALUES (?, ?, ?, ?, ?)
                 """,
                 (
                     receipt_id,
                     index,
                     item.get("description"),
-                    item.get("quantity"),
                     item.get("amount"),
                     item.get("category") or "",
                 ),

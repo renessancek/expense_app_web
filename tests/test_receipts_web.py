@@ -288,9 +288,9 @@ class ReceiptsStateHelpersTests(unittest.TestCase):
                 "result": {
                     "date": "2024-01-10",
                     "items": [
-                        {"description": "Alpromil", "quantity": 1, "amount": 3.99},
-                        {"description": "Alpromil", "quantity": 1, "amount": 3.99},
-                        {"description": "Milch", "quantity": 1, "amount": 1.29},
+                        {"description": "Alpromil", "amount": 3.99},
+                        {"description": "Alpromil", "amount": 3.99},
+                        {"description": "Milch", "amount": 1.29},
                     ],
                 },
             },
@@ -302,8 +302,8 @@ class ReceiptsStateHelpersTests(unittest.TestCase):
                 "result": {
                     "date": "2024-02-01",
                     "items": [
-                        {"description": "Alpromil", "quantity": 1, "amount": 3.99},
-                        {"description": "Brot", "quantity": 1, "amount": 2.50},
+                        {"description": "Alpromil", "amount": 3.99},
+                        {"description": "Brot", "amount": 2.50},
                     ],
                 },
             },
@@ -568,16 +568,14 @@ class QuantityDisplayLineTests(unittest.TestCase):
                 "result": {
                     "date": "2024-08-01",
                     "items": [
-                        {"description": "2 x", "quantity": 1, "amount": 2.19},
+                        {"description": "2 x", "amount": 2.19},
                         {
                             "description": "Alpro Blueb. Muffin B",
-                            "quantity": 1,
                             "amount": 4.38,
                         },
-                        {"description": "2 x 2.19", "quantity": 1, "amount": 2.19},
+                        {"description": "2 x 2.19", "amount": 2.19},
                         {
                             "description": "Alpro Rote Früchte Dattel B",
-                            "quantity": 1,
                             "amount": 5.38,
                         },
                     ],
@@ -706,19 +704,16 @@ class ReceiptItemCategorySyncAndDefaultTests(unittest.TestCase):
                             "items": [
                                 {
                                     "description": "Buch A",
-                                    "quantity": 1,
                                     "amount": 10.0,
                                     "category": "Bücher",
                                 },
                                 {
                                     "description": "Buch B",
-                                    "quantity": 1,
                                     "amount": 5.0,
                                     "category": "Bücher",
                                 },
                                 {
                                     "description": "Stift",
-                                    "quantity": 1,
                                     "amount": 2.0,
                                     "category": "",
                                 },
@@ -821,13 +816,11 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
                 "items": [
                     {
                         "description": "item-alpha",
-                        "quantity": 1,
                         "amount": 1.5,
                         "category": "",
                     },
                     {
                         "description": "item-beta",
-                        "quantity": 2,
                         "amount": 3.5,
                         "category": "",
                     },
@@ -854,12 +847,12 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertIn('data-original="Obst"', body)
             self.assertIn("item-alpha", body)
             self.assertIn("item-beta", body)
-            self.assertIn('class="num">1.0</td>', body)
+            self.assertNotIn("Menge", body)
             self.assertIn("1.50", body)
             self.assertIn('name="amount"', body)
             self.assertIn('name="item_id"', body)
             self.assertIn('action="/receipts/detail/items/add"', body)
-            self.assertIn('name="quantity"', body)
+            self.assertNotIn('name="quantity"', body)
             self.assertIn("Position hinzufügen", body)
 
     def test_detail_categories_post_updates_and_reflects(self):
@@ -988,7 +981,6 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
                 data={
                     "path": str(path),
                     "description": "Avocado",
-                    "quantity": "2",
                     "amount": "3,49",
                     "category": "Obst",
                 },
@@ -1001,7 +993,7 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertEqual(len(items), 3)
             added = items[-1]
             self.assertEqual(added["description"], "Avocado")
-            self.assertAlmostEqual(added["quantity"], 2.0)
+            self.assertNotIn("quantity", added)
             self.assertAlmostEqual(added["amount"], 3.49)
             self.assertEqual(load_receipt_item_categories().get("Avocado"), "Obst")
 
@@ -1025,13 +1017,16 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
     def test_manual_receipt_create_edit_and_survive_listing_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
             client = self._client(tmp)
+            manual_form = client.get("/receipts/manual/new")
+            self.assertEqual(manual_form.status_code, 200)
+            self.assertNotIn("Menge", manual_form.text)
+            self.assertNotIn('name="quantity"', manual_form.text)
             response = client.post(
                 "/receipts/manual/new",
                 data={
                     "merchant": "Wochenmarkt",
                     "receipt_date": "2026-11-14",
                     "description": "Äpfel",
-                    "quantity": "2",
                     "amount": "3,50",
                     "category": "Obst",
                 },
@@ -1071,7 +1066,6 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
                 data={
                     "path": path,
                     "description": "Brot",
-                    "quantity": "1",
                     "amount": "2,00",
                 },
                 follow_redirects=False,
@@ -1083,7 +1077,6 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
                     "path": path,
                     "item_id": str(item["id"]),
                     "description": "Birnen",
-                    "quantity": "3",
                     "amount": "4,25",
                     "category": "Obst",
                 },

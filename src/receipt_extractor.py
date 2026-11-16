@@ -637,7 +637,7 @@ def _amazon_line_items_in_block(block_lines):
             amounts = [a for a in amounts if a is not None]
             ship_amount = amounts[-1] if amounts else 0.0
             if ship_amount and abs(ship_amount) > 0.001:
-                item = _item_dict("Versandkosten", 1, ship_amount)
+                item = _item_dict("Versandkosten", ship_amount)
                 if item:
                     items.append(item)
             continue
@@ -648,8 +648,7 @@ def _amazon_line_items_in_block(block_lines):
                 items.append(pending)
             description = match.group("desc").strip()
             amount = parse_amount(match.group("gross"))
-            qty = match.group("qty")
-            pending = _item_dict(description, qty, amount)
+            pending = _item_dict(description, amount)
             continue
 
         if pending and _looks_like_item_description(line) and not _AMOUNT_RE.search(line):
@@ -734,13 +733,6 @@ def _guess_merchant(lines):
     return None
 
 
-def _parse_quantity(token):
-    text = str(token or "").strip()
-    if re.fullmatch(r"\d+", text):
-        return float(text)
-    return parse_amount(text)
-
-
 def _is_noise_description(description):
     return bool(
         _NOISE_RE.search(description)
@@ -763,7 +755,7 @@ def _looks_like_item_description(line):
     return True
 
 
-def _item_dict(description, quantity, amount):
+def _item_dict(description, amount):
     description = (description or "").strip()
     if not description or not re.search(r"[A-Za-zÄÖÜäöüß]", description):
         return None
@@ -771,13 +763,8 @@ def _item_dict(description, quantity, amount):
         return None
     if _is_noise_description(description):
         return None
-    qty_value = 1.0
-    parsed_qty = _parse_quantity(quantity) if quantity else None
-    if parsed_qty and parsed_qty > 0:
-        qty_value = parsed_qty
     return {
         "description": description,
-        "quantity": qty_value,
         "amount": amount,
         "category": None,
     }
@@ -792,7 +779,7 @@ def _parse_qty_unit_line(line, pending_description=None):
     amount = parse_amount(match.group("amount"))
     if amount is None:
         return None
-    return _item_dict(description, match.group("qty"), amount)
+    return _item_dict(description, amount)
 
 
 def _parse_item_line(line):
@@ -800,12 +787,10 @@ def _parse_item_line(line):
     if not match:
         return None
     description = (match.group("desc") or "").strip()
-    quantity = match.group("qty")
     amount = parse_amount(match.group("amount"))
     if amount is None:
         return None
     leading = _LEADING_QTY_RE.match(description)
     if leading:
-        quantity = quantity or leading.group("qty")
         description = leading.group("desc").strip()
-    return _item_dict(description, quantity, amount)
+    return _item_dict(description, amount)
