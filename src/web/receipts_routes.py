@@ -299,12 +299,11 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
         _: AuthDep,
         merchant: str = Form(""),
         receipt_date: str = Form(""),
-        description: str = Form(""),
-        amount: str = Form(""),
-        category: str = Form(""),
+        descriptions: list[str] = Form(default=[], alias="description"),
+        amounts: list[str] = Form(default=[], alias="amount"),
+        categories: list[str] = Form(default=[], alias="category"),
     ):
         merchant = merchant.strip()
-        description = description.strip()
         try:
             parsed_date = date.fromisoformat(receipt_date.strip())
         except ValueError:
@@ -312,11 +311,39 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 f"/receipts/manual/new?error={quote('Bitte ein gültiges Datum angeben.')}",
                 status_code=303,
             )
-        parsed_amount = _parse_line_amount(amount)
-        if not merchant or not description:
-            error = "Händler und Beschreibung sind erforderlich."
-        elif parsed_amount is None:
-            error = "Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben."
+
+        count = max(len(descriptions), len(amounts), len(categories))
+        items: list[tuple[str, float, str]] = []
+        for index in range(count):
+            description = descriptions[index].strip() if index < len(descriptions) else ""
+            raw_amount = amounts[index].strip() if index < len(amounts) else ""
+            category = categories[index].strip() if index < len(categories) else ""
+            if not description and not raw_amount:
+                continue
+            line = index + 1
+            if not description:
+                error = f"Zeile {line}: Beschreibung fehlt."
+            elif not raw_amount:
+                error = f"Zeile {line}: Betrag fehlt."
+            else:
+                parsed_amount = _parse_line_amount(raw_amount)
+                if parsed_amount is None:
+                    error = (
+                        f"Zeile {line}: Betrag „{raw_amount}“ konnte nicht gelesen "
+                        "werden. Bitte z. B. 7,92 eingeben."
+                    )
+                else:
+                    items.append((description, parsed_amount, category))
+                    continue
+            return RedirectResponse(
+                f"/receipts/manual/new?error={quote(error)}",
+                status_code=303,
+            )
+
+        if not merchant:
+            error = "Händler ist erforderlich."
+        elif not items:
+            error = "Keine Positionen eingegeben."
         else:
             error = ""
         if error:
@@ -329,12 +356,11 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
             resolved,
             merchant=merchant,
             date=parsed_date.isoformat(),
-            description=description,
-            amount=parsed_amount,
-            category=category.strip(),
+            items=items,
         )
-        if category.strip():
-            set_receipt_item_category(description, category.strip())
+        for description, _, category in items:
+            if category:
+                set_receipt_item_category(description, category)
         return RedirectResponse(
             f"/receipts/detail?path={quote(str(resolved))}&message={quote('Manueller Beleg angelegt.')}",
             status_code=303,

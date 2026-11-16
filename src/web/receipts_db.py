@@ -406,11 +406,20 @@ def create_manual_receipt(
     *,
     merchant: str,
     date: str,
-    description: str,
-    amount: float,
+    description: str = "",
+    amount: float | None = None,
     category: str = "",
+    items: list[tuple[str, float, str]] | None = None,
 ) -> None:
     """Create a receipt record without an attached file."""
+    receipt_items = items
+    if receipt_items is None:
+        if amount is None:
+            raise ValueError("A manual receipt requires at least one item.")
+        receipt_items = [(description, float(amount), category)]
+    if not receipt_items:
+        raise ValueError("A manual receipt requires at least one item.")
+
     stored_path = _normalize_path(path)
     now = _utc_now_iso()
     conn = ensure_db()
@@ -428,18 +437,27 @@ def create_manual_receipt(
                 f"Manueller Beleg - {merchant}",
                 merchant,
                 date,
-                float(amount),
+                sum(float(item_amount) for _, item_amount, _ in receipt_items),
                 now,
                 now,
             ),
         )
-        conn.execute(
+        conn.executemany(
             """
             INSERT INTO receipt_items (
                 receipt_id, sort_index, description, amount, category
-            ) VALUES (?, 0, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?)
             """,
-            (int(cur.lastrowid), description, float(amount), category),
+            [
+                (
+                    int(cur.lastrowid),
+                    index,
+                    item_description,
+                    float(item_amount),
+                    item_category,
+                )
+                for index, (item_description, item_amount, item_category) in enumerate(receipt_items)
+            ],
         )
         conn.commit()
     finally:

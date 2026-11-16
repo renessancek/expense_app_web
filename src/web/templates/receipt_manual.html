@@ -17,25 +17,55 @@
           <input id="receipt-date" type="date" name="receipt_date" value="{{ today }}" required>
         </div>
       </div>
-      <h2>Erste Ausgabe</h2>
+      <h2>Ausgaben</h2>
+      <div id="manual-receipt-rows">
+        {% for i in range(3) %}
+        <div class="row manual-row">
+          <div class="field grow">
+            <label for="description-{{ loop.index }}">Beschreibung</label>
+            <input id="description-{{ loop.index }}" type="text" name="description">
+          </div>
+          <div class="field">
+            <label for="amount-{{ loop.index }}">Betrag (€)</label>
+            <input id="amount-{{ loop.index }}" type="text" name="amount" inputmode="decimal" placeholder="7,92">
+          </div>
+          <div class="field">
+            <label for="category-{{ loop.index }}">Kategorie</label>
+            <input id="category-{{ loop.index }}" type="text" name="category" placeholder="optional">
+          </div>
+        </div>
+        {% endfor %}
+      </div>
       <div class="row manual-row">
-        <div class="field grow">
-          <label for="description">Beschreibung</label>
-          <input id="description" type="text" name="description" required>
-        </div>
-        <div class="field">
-          <label for="amount">Betrag (€)</label>
-          <input id="amount" type="text" name="amount" inputmode="decimal" placeholder="7,92" required>
-        </div>
-        <div class="field">
-          <label for="category">Kategorie</label>
-          <input id="category" type="text" name="category" placeholder="optional">
-        </div>
-        <div class="field">
-          <label class="label-spacer" for="create-manual-receipt">&nbsp;</label>
-          <button id="create-manual-receipt" type="submit">Beleg anlegen</button>
-        </div>
+        <button type="button" id="manual-receipt-add-row" class="secondary">+ Zeile</button>
+        <button id="create-manual-receipt" type="submit">Beleg anlegen</button>
       </div>
     </form>
   </div>
+  <script>
+    (function () {
+      var button = document.getElementById("manual-receipt-add-row");
+      var rows = document.getElementById("manual-receipt-rows");
+      if (!button || !rows) return;
+      button.addEventListener("click", function () {
+        var template = rows.querySelector(".manual-row");
+        if (!template) return;
+        var clone = template.cloneNode(true);
+        clone.querySelectorAll("input").forEach(function (input) {
+          input.value = "";
+        });
+        var index = rows.children.length + 1;
+        var inputs = clone.querySelectorAll("input");
+        clone.querySelectorAll("label").forEach(function (label, i) {
+          var input = inputs[i];
+          if (!input) return;
+          input.id = input.name + "-" + index;
+          label.htmlFor = input.id;
+        });
+        rows.appendChild(clone);
+        var desc = clone.querySelector('input[name="description"]');
+        if (desc) desc.focus();
+      });
+    })();
+  </script>
 {% endblock %}

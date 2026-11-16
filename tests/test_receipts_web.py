@@ -1021,14 +1021,16 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertEqual(manual_form.status_code, 200)
             self.assertNotIn("Menge", manual_form.text)
             self.assertNotIn('name="quantity"', manual_form.text)
+            self.assertEqual(manual_form.text.count('id="description-'), 3)
+            self.assertIn('id="manual-receipt-add-row"', manual_form.text)
             response = client.post(
                 "/receipts/manual/new",
                 data={
                     "merchant": "Wochenmarkt",
                     "receipt_date": "2026-11-14",
-                    "description": "Äpfel",
-                    "amount": "3,50",
-                    "category": "Obst",
+                    "description": ["Äpfel", "Brot", ""],
+                    "amount": ["3,50", "2,00", ""],
+                    "category": ["Obst", "", ""],
                 },
                 follow_redirects=False,
             )
@@ -1041,7 +1043,14 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertFalse(Path(path).exists())
             row = receipts_db.get_row_by_path(path)
             self.assertEqual(row["status"], "Manual")
-            self.assertAlmostEqual(row["total"], 3.5)
+            self.assertAlmostEqual(row["total"], 5.5)
+            self.assertEqual(
+                [
+                    (item["description"], item["amount"])
+                    for item in row["result"]["items"]
+                ],
+                [("Äpfel", 3.5), ("Brot", 2.0)],
+            )
             item = row["result"]["items"][0]
 
             page = client.get(f"/receipts/detail?path={path}")
@@ -1088,14 +1097,14 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertEqual(edited["date"], "2026-11-13")
             self.assertEqual(
                 [line["description"] for line in edited["result"]["items"]],
-                ["Birnen", "Brot"],
+                ["Birnen", "Brot", "Brot"],
             )
-            self.assertAlmostEqual(edited["total"], 6.25)
+            self.assertAlmostEqual(edited["total"], 8.25)
 
             listing = client.get("/receipts")
             self.assertEqual(listing.status_code, 200)
             self.assertIn("Neuer Markt", listing.text)
-            self.assertIn("6.25 €", listing.text)
+            self.assertIn("8.25 €", listing.text)
             self.assertIsNotNone(receipts_db.get_row_by_path(path))
 
             deleted = client.post(
@@ -1107,9 +1116,27 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             remaining = receipts_db.get_row_by_path(path)
             self.assertEqual(
                 [line["description"] for line in remaining["result"]["items"]],
-                ["Birnen"],
+                ["Birnen", "Brot"],
             )
-            self.assertAlmostEqual(remaining["total"], 4.25)
+            self.assertAlmostEqual(remaining["total"], 6.25)
+
+    def test_manual_receipt_rejects_partially_filled_item_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp)
+            response = client.post(
+                "/receipts/manual/new",
+                data={
+                    "merchant": "Wochenmarkt",
+                    "receipt_date": "2026-11-14",
+                    "description": ["Äpfel", "Brot"],
+                    "amount": ["3,50", ""],
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 303)
+            from urllib.parse import unquote
+
+            self.assertIn("Zeile 2: Betrag fehlt.", unquote(response.headers["location"]))
 
 
 class RulesRenameWebTests(unittest.TestCase):
