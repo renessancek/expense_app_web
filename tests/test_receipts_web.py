@@ -854,6 +854,8 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             self.assertIn('action="/receipts/detail/items/add"', body)
             self.assertNotIn('name="quantity"', body)
             self.assertIn("Position hinzufügen", body)
+            self.assertEqual(body.count('id="new-item-description-'), 3)
+            self.assertIn('id="receipt-detail-add-item-row"', body)
 
     def test_detail_categories_post_updates_and_reflects(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1011,6 +1013,54 @@ class ReceiptsDetailCategoriesWebTests(unittest.TestCase):
             remaining = receipts_db.get_row_by_path(path)["result"]["items"]
             self.assertEqual(
                 [i["description"] for i in remaining],
+                ["item-alpha", "item-beta"],
+            )
+
+    def test_detail_add_multiple_items_and_ignore_empty_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp)
+            path = self._seed_receipt(tmp)
+            response = client.post(
+                "/receipts/detail/items/add",
+                data={
+                    "path": str(path),
+                    "description": ["Avocado", "Tomaten", ""],
+                    "amount": ["3,49", "2,10", ""],
+                    "category": ["Obst", "Gemüse", ""],
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 303)
+            loaded = receipts_db.get_row_by_path(path)
+            items = loaded["result"]["items"]
+            self.assertEqual(
+                [item["description"] for item in items],
+                ["item-alpha", "item-beta", "Avocado", "Tomaten"],
+            )
+            self.assertAlmostEqual(items[-2]["amount"], 3.49)
+            self.assertAlmostEqual(items[-1]["amount"], 2.1)
+            categories = load_receipt_item_categories()
+            self.assertEqual(categories.get("Avocado"), "Obst")
+            self.assertEqual(categories.get("Tomaten"), "Gemüse")
+
+    def test_detail_add_rejects_partially_filled_rows_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp)
+            path = self._seed_receipt(tmp)
+            response = client.post(
+                "/receipts/detail/items/add",
+                data={
+                    "path": str(path),
+                    "description": ["Avocado", "Tomaten"],
+                    "amount": ["3,49", ""],
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 303)
+            self.assertIn("Zeile%202", response.headers["location"])
+            items = receipts_db.get_row_by_path(path)["result"]["items"]
+            self.assertEqual(
+                [item["description"] for item in items],
                 ["item-alpha", "item-beta"],
             )
 

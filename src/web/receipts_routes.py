@@ -660,11 +660,11 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
     async def receipts_detail_item_add(
         _: AuthDep,
         path: str = Form(""),
-        description: str = Form(""),
-        amount: str = Form(""),
-        category: str = Form(""),
+        descriptions: list[str] = Form(default=[], alias="description"),
+        amounts: list[str] = Form(default=[], alias="amount"),
+        categories: list[str] = Form(default=[], alias="category"),
     ):
-        """Append one manual line item to this receipt."""
+        """Append one or more line items to this receipt."""
         resolved = resolve_under_receipts(path)
         if resolved is None:
             return RedirectResponse(
@@ -672,34 +672,55 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
                 status_code=303,
             )
         detail_url = f"/receipts/detail?path={quote(str(resolved))}"
-        desc = (description or "").strip()
-        if not desc:
+        count = max(len(descriptions), len(amounts), len(categories))
+        items: list[tuple[str, float, str]] = []
+        for index in range(count):
+            desc = descriptions[index].strip() if index < len(descriptions) else ""
+            raw_amount = amounts[index].strip() if index < len(amounts) else ""
+            cat = categories[index].strip() if index < len(categories) else ""
+            if not desc and not raw_amount and not cat:
+                continue
+            line = index + 1
+            if not desc:
+                error = f"Zeile {line}: Beschreibung fehlt."
+            elif not raw_amount:
+                error = f"Zeile {line}: Betrag fehlt."
+            else:
+                parsed_amount = _parse_line_amount(raw_amount)
+                if parsed_amount is None:
+                    error = (
+                        f"Zeile {line}: Betrag „{raw_amount}“ konnte nicht gelesen "
+                        "werden. Bitte z. B. 7,92 eingeben."
+                    )
+                else:
+                    items.append((desc, parsed_amount, cat))
+                    continue
             return RedirectResponse(
-                f"{detail_url}&error={quote('Beschreibung fehlt.')}",
+                f"{detail_url}&error={quote(error)}",
                 status_code=303,
             )
-        parsed_amount = _parse_line_amount(amount)
-        if parsed_amount is None:
+        if not items:
             return RedirectResponse(
-                f"{detail_url}&error={quote('Betrag konnte nicht gelesen werden. Bitte z. B. 7,92 eingeben.')}",
+                f"{detail_url}&error={quote('Keine Positionen eingegeben.')}",
                 status_code=303,
             )
-        cat = (category or "").strip()
-        new_id = receipts_db.add_receipt_item(
-            resolved,
-            description=desc,
-            amount=parsed_amount,
-            category=cat,
-        )
-        if new_id is None:
-            return RedirectResponse(
-                f"/receipts?error={quote('Beleg nicht in der Datenbank gefunden.')}",
-                status_code=303,
+
+        for desc, parsed_amount, cat in items:
+            new_id = receipts_db.add_receipt_item(
+                resolved,
+                description=desc,
+                amount=parsed_amount,
+                category=cat,
             )
-        if cat:
-            set_receipt_item_category(desc, cat)
+            if new_id is None:
+                return RedirectResponse(
+                    f"/receipts?error={quote('Beleg nicht in der Datenbank gefunden.')}",
+                    status_code=303,
+                )
+            if cat:
+                set_receipt_item_category(desc, cat)
         return RedirectResponse(
-            f"{detail_url}&message={quote('Position hinzugefügt.')}",
+            f"{detail_url}&message={quote(f'{len(items)} Position(en) hinzugefügt.')}",
             status_code=303,
         )
 

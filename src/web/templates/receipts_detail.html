@@ -208,29 +208,59 @@
     {% endif %}
 
     <h3 class="section-sub">Position hinzufügen</h3>
-    <form action="/receipts/detail/items/add" method="post">
+    <form id="receipt-detail-add-items-form" action="/receipts/detail/items/add" method="post">
       <input type="hidden" name="path" value="{{ path }}">
+      <div id="receipt-detail-add-item-rows">
+        {% for i in range(3) %}
+        <div class="row manual-row">
+          <div class="field grow">
+            <label for="new-item-description-{{ loop.index }}">Beschreibung</label>
+            <input id="new-item-description-{{ loop.index }}" type="text" name="description" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="new-item-amount-{{ loop.index }}">Betrag (€)</label>
+            <input id="new-item-amount-{{ loop.index }}" type="text" name="amount" inputmode="decimal"
+                   class="amount-input" autocomplete="off" placeholder="7,92">
+          </div>
+          <div class="field">
+            <label for="new-item-category-{{ loop.index }}">Kategorie</label>
+            <input id="new-item-category-{{ loop.index }}" type="text" name="category"
+                   list="receipt-detail-category-suggestions" autocomplete="off" placeholder="optional">
+          </div>
+        </div>
+        {% endfor %}
+      </div>
       <div class="row manual-row">
-        <div class="field grow">
-          <label for="new-item-description">Beschreibung</label>
-          <input id="new-item-description" type="text" name="description" autocomplete="off" required>
-        </div>
-        <div class="field">
-          <label for="new-item-amount">Betrag (€)</label>
-          <input id="new-item-amount" type="text" name="amount" inputmode="decimal"
-                 class="amount-input" autocomplete="off" placeholder="7,92" required>
-        </div>
-        <div class="field">
-          <label for="new-item-category">Kategorie</label>
-          <input id="new-item-category" type="text" name="category" list="receipt-detail-category-suggestions"
-                 autocomplete="off" placeholder="optional">
-        </div>
-        <div class="field">
-          <label class="label-spacer" for="new-item-submit">&nbsp;</label>
-          <button id="new-item-submit" type="submit">Hinzufügen</button>
-        </div>
+        <button type="button" id="receipt-detail-add-item-row" class="secondary">+ Zeile</button>
+        <button id="new-item-submit" type="submit">Hinzufügen</button>
       </div>
     </form>
+    <script>
+      (function () {
+        var button = document.getElementById("receipt-detail-add-item-row");
+        var rows = document.getElementById("receipt-detail-add-item-rows");
+        if (!button || !rows) return;
+        button.addEventListener("click", function () {
+          var template = rows.querySelector(".manual-row");
+          if (!template) return;
+          var clone = template.cloneNode(true);
+          clone.querySelectorAll("input").forEach(function (input) {
+            input.value = "";
+          });
+          var index = rows.children.length + 1;
+          var inputs = clone.querySelectorAll("input");
+          clone.querySelectorAll("label").forEach(function (label, i) {
+            var input = inputs[i];
+            if (!input) return;
+            input.id = input.name + "-" + index;
+            label.htmlFor = input.id;
+          });
+          rows.appendChild(clone);
+          var description = clone.querySelector('input[name="description"]');
+          if (description) description.focus();
+        });
+      })();
+    </script>
     <datalist id="receipt-detail-category-suggestions">
       {% for cat in category_suggestions %}
       <option value="{{ cat }}"></option>
