@@ -150,7 +150,7 @@ class Categorizer:
         ):
             if os.path.exists(legacy_path):
                 os.makedirs(os.path.dirname(os.path.abspath(self.rules_path)), exist_ok=True)
-                shutil.copy2(legacy_path, self.rules_path)
+                shutil.copyfile(legacy_path, self.rules_path)
                 return
 
     def load_rules(self):
@@ -183,7 +183,7 @@ class Categorizer:
             timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             backup_path = os.path.join(backup_dir, f"rules_backup_{timestamp}.json")
             
-            shutil.copy2(self.rules_path, backup_path)
+            shutil.copyfile(self.rules_path, backup_path)
             
             # Keep only the last 10 backups to save space
             backups = sorted([os.path.join(backup_dir, f) for f in os.listdir(backup_dir) if f.startswith("rules_backup_")])
@@ -340,6 +340,6 @@ class Categorizer:
             return False, "No backups found."
             
         latest_backup = backups[-1]
-        shutil.copy2(latest_backup, self.rules_path)
+        shutil.copyfile(latest_backup, self.rules_path)
         self.load_rules()
         return True, f"Restored from {os.path.basename(latest_backup)}"
