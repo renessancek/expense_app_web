@@ -258,6 +258,7 @@ def create_app() -> FastAPI:
                 status_code=303,
             )
         rename_receipt_category(old_category, new_category)
+        store.categorizer.save_rules()
         store.reload(selected_files=store.selected_files)
         if target_existed:
             message = (
@@ -266,6 +267,97 @@ def create_app() -> FastAPI:
         else:
             message = f"Kategorie in „{new_category}“ umbenannt."
         return RedirectResponse(f"/rules?message={quote(message)}", status_code=303)
+
+    @app.post("/rules/update_all")
+    async def rules_update_all(
+        _: AuthDep,
+        store: StoreDep,
+        request: Request,
+    ):
+        form = await request.form()
+        rows: dict[int, dict[str, str]] = {}
+        for key, value in form.multi_items():
+            match = re.fullmatch(r"(original|name|keywords)_(\d+)", key)
+            if match:
+                rows.setdefault(int(match.group(2)), {})[match.group(1)] = str(value)
+
+        if not rows:
+            return RedirectResponse(
+                "/rules?error=Keine+%C3%84nderungen+%C3%BCbermittelt.",
+                status_code=303,
+            )
+
+        updated = 0
+        renamed = 0
+        errors: list[str] = []
+        keyword_updates: dict[str, list[str]] = {}
+
+        for index in sorted(rows):
+            row = rows[index]
+            original = str(row.get("original", "")).strip()
+            if not original:
+                errors.append(f"Zeile {index}: Originalname fehlt.")
+                continue
+            name = str(row.get("name", "")).strip()
+            keywords_raw = str(row.get("keywords", ""))
+            keyword_list = _parse_keywords(keywords_raw)
+
+            # Rename detection: visible name differs from the untouched original.
+            if name and name != original:
+                target_existed = any(
+                    rule.get("category") == name
+                    for rule in store.categorizer.rules
+                )
+                try:
+                    ok = store.categorizer.rename_category(original, name)
+                except ValueError:
+                    errors.append(f"{original}: Neuer Name darf nicht leer sein.")
+                    continue
+                if not ok:
+                    errors.append(f"Kategorie {original} nicht gefunden.")
+                    continue
+                rename_receipt_category(original, name)
+                renamed += 1
+                if target_existed:
+                    # Merged into an existing category; its keywords are already there.
+                    continue
+                original = name
+
+            keyword_updates[original] = keyword_list
+
+        if keyword_updates:
+            updated = store.categorizer.update_many(keyword_updates)
+        elif renamed:
+            # Reine Umbenennungs-/Merge-Batches ohne Keyword-Änderungen
+            # persistieren trotzdem einmalig.
+            store.categorizer.save_rules()
+
+        store.reload(selected_files=store.selected_files)
+
+        parts = []
+        if updated:
+            parts.append(f"{updated} Kategorie(n) aktualisiert")
+        if renamed:
+            parts.append(f"{renamed} umbenannt")
+        message = ", ".join(parts) if parts else "Keine Änderungen."
+        if errors:
+            return RedirectResponse(
+                f"/rules?message={quote(message)}&error={quote('; '.join(errors))}",
+                status_code=303,
+            )
+        return RedirectResponse(f"/rules?message={quote(message)}.", status_code=303)
+
+    @app.get("/rules/delete-row")
+    async def rules_delete_row(
+        _: AuthDep,
+        store: StoreDep,
+        category: str = Query(...),
+    ):
+        category = category.strip()
+        if category:
+            store.categorizer.delete_rule(category)
+            store.reload(selected_files=store.selected_files)
+        return RedirectResponse(f"/rules?message={quote('Kategorie gelöscht.')}", status_code=303)
 
     @app.post("/rules/delete")
     async def rules_delete(

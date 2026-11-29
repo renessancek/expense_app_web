@@ -281,13 +281,31 @@ class Categorizer:
         
         return sorted(list(cats))
 
-    def update_rule_keywords(self, category, keywords):
+    def update_rule_keywords(self, category, keywords, persist=True):
         for rule in self.rules:
             if rule['category'] == category:
                 rule['keywords'] = [k.strip().lower() for k in keywords]
-                self._persist_rules()
+                if persist:
+                    self._persist_rules()
                 return True
         return False
+
+    def update_many(self, updates):
+        """Apply several keyword updates, persisting exactly once.
+
+        ``updates`` is a mapping of category name -> keyword list.
+        Returns the number of rules that were updated.
+        """
+        count = 0
+        for category, keywords in updates.items():
+            for rule in self.rules:
+                if rule['category'] == category:
+                    rule['keywords'] = [k.strip().lower() for k in keywords]
+                    count += 1
+                    break
+        if count:
+            self._persist_rules()
+        return count
 
     def rename_category(self, old_name, new_name):
         """Rename ``old_name`` to ``new_name`` in global keyword rules.
@@ -326,7 +344,10 @@ class Categorizer:
         else:
             old_rule["category"] = new_name
 
-        self._persist_rules()
+        # Kein automatisches Speichern mehr (der Bulk-Endpunkt batched),
+        # aber Regexes neu kompilieren, sonst matcht der In-Memory-Zustand
+        # weiter auf den alten Namen.
+        self._compile_regexes()
         return True
 
     def restore_latest_backup(self):

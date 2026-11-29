@@ -1,5 +1,8 @@
-# Multi-arch friendly (linux/amd64 + linux/arm64), e.g. Raspberry Pi / x86 NAS.
-FROM python:3.12-slim-bookworm
+# Multi-arch: amd64 + arm64 wheels come from PyPI.
+# On 32-bit ARM (Pi 2, armv7l) there are no PyPI wheels for numpy/pandas,
+# so we fall back to piwheels.org — which builds cp311 wheels for
+# 32-bit Bookworm. Hence the 3.11 base (NOT 3.12: piwheels has no cp312 builds).
+FROM python:3.11-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -13,13 +16,20 @@ WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
+        libopenblas0 \
         tesseract-ocr \
         tesseract-ocr-deu \
         tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+# --only-binary for the heavy C deps: guarantees we never fall into a
+# multi-hour source build on the Pi; piwheels supplies the armv7l wheels.
+# PyPI remains primary so amd64/aarch64 builds are unaffected.
+RUN pip install --no-cache-dir \
+        --extra-index-url https://piwheels.org/simple \
+        --only-binary=:all: \
+        -r /app/requirements.txt
 
 COPY src /app/src
 COPY rules /app/rules

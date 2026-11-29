@@ -46,40 +46,77 @@
 
   <div class="card">
     <h2>Vorhandene Kategorien ({{ rules|length }})</h2>
-    {% for rule in rules %}
-    <div class="rule-row">
-      <form action="/rules/rename" method="post" style="display:contents;">
-        <input type="hidden" name="old_category" value="{{ rule.category }}">
+    <form action="/rules/update_all" method="post" id="bulk-form">
+      <div class="row" style="margin-bottom:1rem;">
+        <button type="submit">Alle Änderungen speichern</button>
+        <span class="dirty-count muted" hidden></span>
+      </div>
+      {% for rule in rules %}
+      <div class="rule-row" data-row-id="{{ loop.index }}">
+        <input type="hidden" name="original_{{ loop.index }}" value="{{ rule.category }}">
         <div class="field">
           <label for="name-{{ loop.index }}">Kategorie</label>
-          <input id="name-{{ loop.index }}" type="text" name="new_category" value="{{ rule.category }}" required>
+          <input id="name-{{ loop.index }}" type="text" name="name_{{ loop.index }}" value="{{ rule.category }}" required>
         </div>
-        <div class="field">
-          <label class="label-spacer" for="ren-{{ loop.index }}">&nbsp;</label>
-          <button id="ren-{{ loop.index }}" type="submit" class="secondary">Umbenennen</button>
-        </div>
-      </form>
-      <form action="/rules/update" method="post" style="display:contents;">
-        <input type="hidden" name="category" value="{{ rule.category }}">
         <div class="field grow">
           <label for="kw-{{ loop.index }}">Stichwörter</label>
-          <textarea id="kw-{{ loop.index }}" name="keywords" rows="3">{{ rule.keywords|join(', ') }}</textarea>
+          <textarea id="kw-{{ loop.index }}" name="keywords_{{ loop.index }}" rows="3">{{ rule.keywords|join(', ') }}</textarea>
         </div>
-        <div class="field">
-          <label class="label-spacer" for="upd-{{ loop.index }}">&nbsp;</label>
-          <button id="upd-{{ loop.index }}" type="submit">Aktualisieren</button>
-        </div>
-      </form>
-      <form action="/rules/delete" method="post" style="display:contents;" onsubmit="return confirm('Kategorie „{{ rule.category }}“ löschen?');">
-        <input type="hidden" name="category" value="{{ rule.category }}">
         <div class="field">
           <label class="label-spacer" for="del-{{ loop.index }}">&nbsp;</label>
-          <button id="del-{{ loop.index }}" type="submit" class="danger">Löschen</button>
+          <button id="del-{{ loop.index }}" type="button" class="danger"
+                  onclick="if (confirm('Kategorie „{{ rule.category }}“ löschen?')) { window.location = '/rules/delete-row?category=' + encodeURIComponent('{{ rule.category }}'); }">
+            Löschen
+          </button>
         </div>
-      </form>
-    </div>
-    {% else %}
-    <p class="muted">Noch keine Kategorien. Importiere eine JSON/CSV-Datei oder lege eine Kategorie an.</p>
-    {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted">Noch keine Kategorien. Importiere eine JSON/CSV-Datei oder lege eine Kategorie an.</p>
+      {% endfor %}
+      <div class="row" style="margin-top:1rem;">
+        <button type="submit">Alle Änderungen speichern</button>
+        <span class="dirty-count muted" hidden></span>
+      </div>
+    </form>
   </div>
+  <script>
+    (function () {
+      var form = document.getElementById('bulk-form');
+      if (!form) return;
+      var counters = form.querySelectorAll('.dirty-count');
+
+      function dirtyRows() {
+        var dirty = [];
+        form.querySelectorAll('.rule-row').forEach(function (rowEl) {
+          var nameInput = rowEl.querySelector('input[type="text"]');
+          var textarea = rowEl.querySelector('textarea');
+          if ((nameInput && nameInput.value !== nameInput.defaultValue) ||
+              (textarea && textarea.value !== textarea.defaultValue)) {
+            dirty.push(rowEl);
+          }
+        });
+        return dirty;
+      }
+
+      function refresh() {
+        var n = dirtyRows().length;
+        counters.forEach(function (el) { el.hidden = n === 0; });
+        if (n > 0) {
+          var text = n + (n === 1 ? ' geänderte Kategorie' : ' geänderte Kategorien');
+          counters.forEach(function (el) { el.textContent = text; });
+        }
+      }
+
+      form.addEventListener('input', refresh);
+      form.addEventListener('submit', function () {
+        window.onbeforeunload = null;
+      });
+
+      refresh();
+
+      window.onbeforeunload = function () {
+        if (dirtyRows().length > 0) return true;
+      };
+    })();
+  </script>
 {% endblock %}
