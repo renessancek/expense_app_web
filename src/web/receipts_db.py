@@ -15,6 +15,7 @@ from threading import Lock
 from typing import Any
 
 from app_paths import expense_data_dir, user_data_dir
+from receipt_extractor import categorize_receipt_line
 
 _lock = Lock()
 _SCHEMA_READY_FOR: str | None = None
@@ -564,14 +565,21 @@ def recategorize_items(categorizer) -> int:
                 "SELECT description FROM receipt_item_categories"
             ).fetchall()
         }
+        merchant_by_receipt = {
+            row["id"]: (row["merchant"] or "")
+            for row in conn.execute("SELECT id, merchant FROM receipts").fetchall()
+        }
         changed = 0
         for row in conn.execute(
-            "SELECT id, description FROM receipt_items"
+            "SELECT id, receipt_id, description FROM receipt_items"
         ).fetchall():
             description = (row["description"] or "").strip()
             if description in overridden:
                 continue
-            new_category = categorizer.suggest_category(description)
+            merchant = merchant_by_receipt.get(row["receipt_id"]) or ""
+            new_category = categorize_receipt_line(categorizer, description, merchant)
+            if not new_category:
+                new_category = "Sonstiges"
             cur = conn.execute(
                 "UPDATE receipt_items SET category = ? WHERE id = ? AND category IS NOT ?",
                 (new_category, row["id"], new_category),

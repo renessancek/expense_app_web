@@ -108,6 +108,44 @@ _SKIP_MERCHANT_RE = re.compile(
 
 _STEM_TIMESTAMP_RE = re.compile(r"[_-]?\d{8}([_-]\d{6})?$")
 
+# Merchant / supermarket tokens stripped from receipt line descriptions
+# before keyword rules run, so merchant names cannot pull line items into
+# merchant categories ('Billa Bio Avocado' should be 'Avocado', not 'Billa').
+MERCHANT_TOKEN_BLACKLIST = {
+    "billa", "spar", "interspar", "europa", "hofer", "aldi", "lidl",
+    "penny", "mpreis", "unimarkt", "reweg", "dm", "müller", "mueller",
+}
+
+
+def strip_merchant_tokens(text, merchant=None, extra=None) -> str:
+    """Remove merchant/blacklist tokens from a receipt line description.
+
+    Always strips ``MERCHANT_TOKEN_BLACKLIST``; also removes the words of
+    the receipt's own merchant name and any ``extra`` tokens. Only used
+    as categorizer input — the stored description stays untouched.
+    """
+    tokens = set(MERCHANT_TOKEN_BLACKLIST)
+    for source in (merchant, extra):
+        if source:
+            tokens.update(
+                t.lower() for t in re.split(r"[^\wÄÖÜäöüß]+", str(source)) if len(t) > 1
+            )
+    if not tokens:
+        return (text or "").strip()
+    pattern = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, tokens))) + r")\b", re.I)
+    cleaned = pattern.sub(" ", text or "")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def categorize_receipt_line(categorizer, description, merchant=None):
+    """Categorize one receipt line with merchant tokens removed first."""
+    if categorizer is None:
+        return None
+    cleaned = strip_merchant_tokens(description, merchant)
+    if not cleaned:
+        return None
+    return categorizer.suggest_category(cleaned)
+
 
 def _csv_merchant_name(path):
     """Merchant from the CSV stem, stripping a trailing date/timestamp.
@@ -523,10 +561,9 @@ def attach_categories(parsed, categorizer):
     parsed["merchant_category"] = categorizer.suggest_category(merchant)
     for item in parsed.get("items") or []:
         description = item.get("description") or ""
-        # Categorize the line description alone; merchant keywords are
-        # intentionally not used for receipt lines. Unmatched lines fall
-        # back to suggest_category()'s default ('Sonstiges').
-        item["category"] = categorizer.suggest_category(description)
+        # Categorize the line description alone with merchant tokens
+        # stripped; merchant keywords must not steer line categories.
+        item["category"] = categorize_receipt_line(categorizer, description, merchant)
     return parsed
 
 
