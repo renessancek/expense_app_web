@@ -107,7 +107,6 @@ _SKIP_MERCHANT_RE = re.compile(
 )
 
 _STEM_TIMESTAMP_RE = re.compile(r"[_-]?\d{8}([_-]\d{6})?$")
-DEFAULT_SUGGESTION = "Sonstiges"
 
 
 def _csv_merchant_name(path):
@@ -524,15 +523,10 @@ def attach_categories(parsed, categorizer):
     parsed["merchant_category"] = categorizer.suggest_category(merchant)
     for item in parsed.get("items") or []:
         description = item.get("description") or ""
-        # Product rules win over merchant rules: categorize the line alone
-        # first and only fall back to merchant + description. Otherwise a
-        # generic merchant keyword (e.g. 'spar') placed early in rules.json
-        # would shadow product keywords (e.g. 'eistee') for every line.
+        # Categorize the line description alone; merchant keywords are
+        # intentionally not used for receipt lines. Unmatched lines fall
+        # back to suggest_category()'s default ('Sonstiges').
         item["category"] = categorizer.suggest_category(description)
-        if item["category"] == DEFAULT_SUGGESTION:
-            item["category"] = categorizer.suggest_category(
-                f"{merchant} {description}".strip()
-            )
     return parsed
 
 
