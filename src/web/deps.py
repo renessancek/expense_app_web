@@ -15,6 +15,7 @@ from categorizer import Categorizer
 from expense_data import ExpenseDataStore
 from parser import Parser
 from scanner import Scanner
+from web.receipts_state import scan_receipts_folders
 
 security = HTTPBasic(auto_error=False)
 
@@ -61,6 +62,9 @@ def get_store() -> ExpenseDataStore:
         scanner = Scanner(watch_path=str(statements_dir()))
         _store = ExpenseDataStore(scanner, Parser(), categorizer)
         _store.reload()
+        # Auto-scan Belege folders at startup, like transactions CSVs.
+        # Existing files are hash-skipped, so this is cheap on later starts.
+        scan_receipts_folders(categorizer=_store.categorizer)
     return _store
 
 

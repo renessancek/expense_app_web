@@ -15,9 +15,6 @@ from fastapi.templating import Jinja2Templates
 from receipt_extractor import (
     RECEIPT_SUFFIXES,
     ReceiptExtractError,
-    extract_receipt,
-    list_receipt_files,
-    receipt_import_row,
 )
 from web import receipts_db
 from web.deps import AuthDep, StoreDep
@@ -33,79 +30,21 @@ from web.receipts_state import (
     format_status_de,
     format_total_de,
     get_last_rows,
+    scan_receipts_folders,
     load_receipt_item_categories,
     prune_missing_receipt_rows,
     receipt_name_taken,
     receipts_dir,
     receipts_uploads_dir,
     resolve_under_receipts,
+    upsert_extracted,
     safe_upload_filename,
     set_receipt_item_category,
 )
 
 
-def _upsert_extracted(path: Path, categorizer=None) -> dict:
-    """OCR one file and upsert into SQLite; return the import row dict used."""
-    try:
-        result = extract_receipt(path, categorizer=categorizer)
-        row = receipt_import_row(path, result=result)
-    except ReceiptExtractError as err:
-        row = receipt_import_row(path, error=err)
-    except Exception as err:
-        row = receipt_import_row(
-            path, error=f"Could not extract the receipt: {err}"
-        )
-    file_hash = receipts_db.hash_file(path)
-    receipts_db.upsert_row_from_import_dict(
-        row, file_hash=file_hash, preserve_date_override=True
-    )
-    return row
-
-
-def _scan_receipts_folders(categorizer=None) -> tuple[list[dict], int, int]:
-    """Scan receipts + uploads; hash-skip unchanged files; upsert new/changed.
-
-    Returns (rows_for_this_scan, extracted_or_reused_ok, failed).
-    Does not wipe DB rows for files not listed in this run.
-    """
-    ensure_receipts_dirs()
-    rows: list[dict] = []
-    seen: set[str] = set()
-    ok = 0
-    failed = 0
-    for folder in (receipts_dir(), receipts_uploads_dir()):
-        try:
-            files = list_receipt_files(folder)
-        except ReceiptExtractError:
-            continue
-        for path in files:
-            key = str(path.resolve())
-            if key in seen:
-                continue
-            seen.add(key)
-            current_hash = receipts_db.hash_file(path)
-            existing = receipts_db.get_row_by_path(path)
-            if (
-                existing is not None
-                and existing.get("file_hash")
-                and existing.get("file_hash") == current_hash
-                and existing.get("status") == "Extracted"
-            ):
-                # Unchanged file — skip OCR, keep persisted row.
-                rows.append(existing)
-                ok += 1
-                continue
-            row = _upsert_extracted(path, categorizer=categorizer)
-            # Re-read so effective date / override are present.
-            stored = receipts_db.get_row_by_path(path) or row
-            rows.append(stored)
-            if stored.get("status") == "Extracted":
-                ok += 1
-            else:
-                failed += 1
-    # Drop DB entries whose files vanished from disk.
-    prune_missing_receipt_rows()
-    return rows, ok, failed
+_upsert_extracted = upsert_extracted
+_scan_receipts_folders = scan_receipts_folders
 
 
 
