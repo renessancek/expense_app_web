@@ -31,7 +31,12 @@ from web.manual_expenses import (
     validate_rows,
 )
 from web.receipts_routes import register_receipts_routes
-from web.receipts_state import ensure_receipts_dirs, receipts_dir, rename_receipt_category
+from web.receipts_state import (
+    ensure_receipts_dirs,
+    recategorize_receipt_items,
+    receipts_dir,
+    rename_receipt_category,
+)
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -195,6 +200,7 @@ def create_app() -> FastAPI:
                 status_code=303,
             )
         store.categorizer.add_rule(keyword_list, category)
+        recategorize_receipt_items(store.categorizer)
         store.reload(selected_files=store.selected_files)
         return RedirectResponse("/rules?message=Kategorie+gespeichert.", status_code=303)
 
@@ -215,6 +221,7 @@ def create_app() -> FastAPI:
                 f"/rules?error=Kategorie+{category}+nicht+gefunden.",
                 status_code=303,
             )
+        recategorize_receipt_items(store.categorizer)
         store.reload(selected_files=store.selected_files)
         return RedirectResponse("/rules?message=Kategorie+aktualisiert.", status_code=303)
 
@@ -259,6 +266,7 @@ def create_app() -> FastAPI:
             )
         rename_receipt_category(old_category, new_category)
         store.categorizer.save_rules()
+        recategorize_receipt_items(store.categorizer)
         store.reload(selected_files=store.selected_files)
         if target_existed:
             message = (
@@ -332,6 +340,7 @@ def create_app() -> FastAPI:
             # persistieren trotzdem einmalig.
             store.categorizer.save_rules()
 
+        recategorize_receipt_items(store.categorizer)
         store.reload(selected_files=store.selected_files)
 
         parts = []
@@ -356,7 +365,8 @@ def create_app() -> FastAPI:
         category = category.strip()
         if category:
             store.categorizer.delete_rule(category)
-            store.reload(selected_files=store.selected_files)
+            recategorize_receipt_items(store.categorizer)
+        store.reload(selected_files=store.selected_files)
         return RedirectResponse(f"/rules?message={quote('Kategorie gelöscht.')}", status_code=303)
 
     @app.post("/rules/delete")
@@ -368,6 +378,7 @@ def create_app() -> FastAPI:
         category = category.strip()
         if category:
             store.categorizer.delete_rule(category)
+            recategorize_receipt_items(store.categorizer)
             store.reload(selected_files=store.selected_files)
         return RedirectResponse(f"/rules?message={quote('Kategorie gelöscht.')}", status_code=303)
 

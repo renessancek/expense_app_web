@@ -547,6 +547,43 @@ def _refresh_manual_total(conn: sqlite3.Connection, receipt_id: int) -> None:
     )
 
 
+
+def recategorize_items(categorizer) -> int:
+    """Re-run keyword rules over stored receipt line descriptions.
+
+    Manual per-description overrides live in ``receipt_item_categories``;
+    their lines are never touched. Everything else gets the category the
+    categorizer currently suggests (defaults back to 'Sonstiges').
+    Returns the number of rows actually changed.
+    """
+    conn = ensure_db()
+    try:
+        overridden = {
+            row["description"]
+            for row in conn.execute(
+                "SELECT description FROM receipt_item_categories"
+            ).fetchall()
+        }
+        changed = 0
+        for row in conn.execute(
+            "SELECT id, description FROM receipt_items"
+        ).fetchall():
+            description = (row["description"] or "").strip()
+            if description in overridden:
+                continue
+            new_category = categorizer.suggest_category(description)
+            cur = conn.execute(
+                "UPDATE receipt_items SET category = ? WHERE id = ? AND category IS NOT ?",
+                (new_category, row["id"], new_category),
+            )
+            changed += cur.rowcount or 0
+        conn.commit()
+        return changed
+    finally:
+        conn.close()
+
+
+
 def clear_all_receipts() -> None:
     """Delete all receipt rows (tests). Categories table is left intact."""
     conn = ensure_db()
