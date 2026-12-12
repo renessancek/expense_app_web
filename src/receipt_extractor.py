@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import ctypes
 import json
 import os
@@ -15,7 +16,8 @@ MAX_PAGES = 4
 MIN_PAGE_CHARS = 12
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 PDF_SUFFIX = ".pdf"
-RECEIPT_SUFFIXES = IMAGE_SUFFIXES | {PDF_SUFFIX}
+CSV_SUFFIX = ".csv"
+RECEIPT_SUFFIXES = IMAGE_SUFFIXES | {PDF_SUFFIX, CSV_SUFFIX}
 
 _AMOUNT_TOKEN = r"-?\d{1,3}(?:\.\d{3})+,\d{2}|-?\d+,\d{2}|-?\d+\.\d{2}"
 _AMOUNT_RE = re.compile(rf"(?<![\d.,])({_AMOUNT_TOKEN})(?![\d.,])")
@@ -104,6 +106,94 @@ _SKIP_MERCHANT_RE = re.compile(
     re.I,
 )
 
+_STEM_TIMESTAMP_RE = re.compile(r"[_-]?\d{8}([_-]\d{6})?$")
+
+
+def _csv_merchant_name(path):
+    """Merchant from the CSV stem, stripping a trailing date/timestamp.
+
+    'billa_20261209_142233' -> 'billa', 'spar_2026-12-09' -> 'spar'.
+    Keeps the full stem when no timestamp pattern is present.
+    """
+    stem = Path(path).stem
+    cleaned = _STEM_TIMESTAMP_RE.sub("", stem).strip("_- ")
+    return cleaned or stem
+
+
+def read_csv_receipt(path):
+    """Read a Lumo-generated CSV receipt with 'date;item;price' header.
+
+    Returns the same parsed-dict shape as parse_receipt_text so it flows
+    through receipt_import_row / upsert without OCR. A trailing Summe/Total
+    row is used as total when present; otherwise items are summed.
+    """
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError as error:
+        raise ReceiptExtractError(f"Could not read file: {error}") from error
+    rows = [
+        [(cell or "").strip() for cell in row]
+        for row in csv.reader(text.splitlines(), delimiter=";")
+        if any((cell or "").strip() for cell in row)
+    ]
+    if not rows:
+        raise ReceiptExtractError("CSV file is empty")
+    header = [cell.lower() for cell in rows[0]]
+    if "item" not in header or "price" not in header:
+        raise ReceiptExtractError(
+            "CSV receipts need a 'date;item;price' header row"
+        )
+    idx_item = header.index("item")
+    idx_price = header.index("price")
+    idx_date = header.index("date") if "date" in header else None
+
+    date = None
+    items = []
+    explicit_total = None
+    items_sum = 0.0
+    for lineno, row in enumerate(rows[1:], 2):
+        def cell(idx):
+            return row[idx] if idx is not None and idx < len(row) else ""
+        item = cell(idx_item)
+        price_raw = cell(idx_price)
+        if not item and not price_raw:
+            continue
+        lowered = item.casefold()
+        if lowered in {"summe", "sum", "gesamt", "total", "betrag"}:
+            amount = parse_amount(price_raw)
+            if amount is not None:
+                explicit_total = amount
+            continue
+        amount = parse_amount(price_raw)
+        if amount is None:
+            continue
+        if date is None and idx_date is not None:
+            date = parse_date(cell(idx_date))
+        items.append({"description": item, "amount": round(amount, 2), "category": None})
+        items_sum += amount
+    if date is None and idx_date is not None:
+        # Date may sit on its own row; scan the whole CSV for one.
+        for row in rows[1:]:
+            parsed = parse_date(" ".join(row))
+            if parsed:
+                date = parsed
+                break
+    total = explicit_total if explicit_total is not None else round(items_sum, 2)
+    return {
+        "merchant": _csv_merchant_name(path),
+        "date": date,
+        "currency": "EUR",
+        "subtotal": None,
+        "tax": None,
+        "total": total,
+        "notes": "",
+        "raw_text": text,
+        "items": items,
+        "merchant_category": None,
+    }
+
+
 
 class ReceiptExtractError(Exception):
     """Raised when a receipt file cannot be opened or is an unsupported type."""
@@ -138,6 +228,10 @@ def extract_receipt(path, categorizer=None):
         raise ReceiptExtractError(f"Could not read file: {path}")
 
     suffix = path.suffix.lower()
+    if suffix == CSV_SUFFIX:
+        parsed = read_csv_receipt(path)
+        attach_categories(parsed, categorizer)
+        return parsed
     if suffix == PDF_SUFFIX:
         raw_text, notes = extract_pdf_text(path)
     elif suffix in IMAGE_SUFFIXES:

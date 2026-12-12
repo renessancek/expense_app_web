@@ -221,7 +221,7 @@ def register_receipts_routes(app: FastAPI, templates: Jinja2Templates) -> None:
 
         if saved == 0 and not duplicates:
             return RedirectResponse(
-                f"/receipts?error={quote('Keine gültigen Bild-/PDF-Dateien hochgeladen.')}",
+                f"/receipts?error={quote('Keine gültigen Bild-/PDF-/CSV-Dateien hochgeladen.')}",
                 status_code=303,
             )
         if saved == 0 and duplicates:
