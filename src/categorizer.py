@@ -166,7 +166,11 @@ class Categorizer:
     def _compile_regexes(self):
         self._compiled_rules = []
         for rule in self.rules:
-            compiled_keywords = [re.compile(rf'\b{re.escape(k.lower())}\b') for k in rule['keywords']]
+            compiled_keywords = [
+                (re.compile(rf'\b{re.escape(k.lower())}\b'),
+                 (1 if any(char.isdigit() for char in k) else 0, len(k)))
+                for k in rule['keywords']
+            ]
             self._compiled_rules.append({
                 'category': rule['category'],
                 'compiled_keywords': compiled_keywords
@@ -248,13 +252,25 @@ class Categorizer:
     def suggest_category(self, description):
         desc = description.lower()
 
-        # 1. First priority: Manual/Global Rules
-        for compiled_rule in self._compiled_rules:
-            for pattern in compiled_rule['compiled_keywords']:
-                if pattern.search(desc):
-                    return compiled_rule['category']
+        # Score-based matching: a precise identifier (e.g. a customer
+        # number) beats a fuzzy name/address fragment, regardless of rule
+        # order. Keywords containing digits (bank/customer references) get
+        # top priority; otherwise the longest matching keyword wins. Rule
+        # order only breaks ties between equally specific keywords.
+        def _specificity(keyword):
+            has_digits = any(char.isdigit() for char in keyword)
+            return (1 if has_digits else 0, len(keyword))
 
-        return 'Sonstiges'
+        best_category = None
+        best_score = (-1, -1)
+        for compiled_rule in self._compiled_rules:
+            for pattern, specificity in compiled_rule['compiled_keywords']:
+                if pattern.search(desc):
+                    if specificity > best_score:
+                        best_score = specificity
+                        best_category = compiled_rule['category']
+
+        return best_category if best_category is not None else 'Sonstiges'
 
     def add_rule(self, keywords, category):
         # Check if rule with this category already exists and append keywords
