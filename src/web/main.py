@@ -81,7 +81,7 @@ def create_app() -> FastAPI:
             {
                 "title": "Transaktionen",
                 "rows": rows,
-                "categories": ["All"] + store.categorizer.get_all_categories(),
+                "categories": ["All"] + sorted(store.categorizer.get_all_categories(), key=str.casefold),
                 "months": ["All"] + store.months(),
                 "category": category or "All",
                 "month": month or "All",
