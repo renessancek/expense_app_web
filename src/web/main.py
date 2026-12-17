@@ -466,6 +466,14 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.get("/portfolio", response_class=HTMLResponse)
+    async def portfolio_page(request: Request):
+        return templates.TemplateResponse(
+            request,
+            "portfolio.html",
+            {"title": "Portfolio", "nav": "portfolio"},
+        )
+
     register_receipts_routes(app, templates)
 
     @app.get("/health")
